@@ -1,0 +1,629 @@
+# Data Quality & Analysis Studio
+## Development Plan — v1.1
+
+- **Status:** Approved — v1.1
+- **Product Specification:** PRODUCT_SPEC.md v1.1 — Approved
+- **Technical Architecture:** ARCHITECTURE.md v1.2 — Approved
+- **Design System:** DESIGN_SYSTEM.md v1.1 — Approved
+
+**Development approach:** Incremental, test-driven where practical, review-gated implementation.
+
+---
+
+## 1. Development Objectives
+
+Build a complete, reliable, portfolio-ready MVP of Data Quality & Analysis Studio.
+
+Development must follow the approved product specification, architecture, and design system.
+
+The project should demonstrate professional Python engineering, data analysis, modular design, automated testing, Git version control, and deployment.
+
+The priority is correctness and maintainability rather than implementation speed.
+
+## 2. Development Principles
+
+1. Implement one approved task at a time.
+2. Keep tasks small enough to understand, test, and review.
+3. Do not implement features from future phases prematurely.
+4. Separate application logic from Streamlit presentation.
+5. Write focused tests for important processing behavior.
+6. Validate user-facing functionality manually when relevant.
+7. Explain every new module and its responsibilities.
+8. Do not introduce major architectural changes without approval.
+9. Never commit, push, or deploy without explicit authorization.
+10. Finish each task with a clear report of changes and test results.
+
+### Standard Task Workflow
+
+Every implementation task follows:
+
+**Plan → Code → Test → Review → Fix → Commit**
+
+- **Plan:** Define the scope, affected files, expected behavior, and tests.
+- **Code:** Implement only the approved scope.
+- **Test:** Run relevant automated and manual checks.
+- **Review:** Inspect the code, behavior, and architecture compliance.
+- **Fix:** Correct defects identified during review.
+- **Commit:** Create a focused Git commit only after approval.
+
+A task is not complete merely because the code runs without an exception.
+
+## 3. Phase 1 — Project Foundation
+
+### Goal
+
+Establish a clean, reproducible Python/Streamlit development environment and a minimal working application shell.
+
+### Tasks
+
+**1.1 — Local Environment**
+
+- Verify Python 3.13.
+- Create and activate `.venv`.
+- Configure the VS Code Python interpreter.
+- Verify Git availability.
+
+**1.2 — Git Initialization**
+
+- Create `.gitignore`.
+- Initialize the local Git repository on `main`.
+- Verify that `.venv` and secrets are ignored.
+
+**1.3 — Project Documentation**
+
+- Create `docs/`.
+- Add the four approved Markdown documents.
+- Verify file contents and names.
+- Ensure the documents are consistent.
+
+**1.4 — Dependency Setup**
+
+- Define runtime dependencies in `requirements.txt`.
+- Define development dependencies in `requirements-dev.txt`.
+- Add appropriate `pyproject.toml` configuration.
+- Install dependencies inside `.venv`.
+- Verify package imports and versions.
+
+**1.5 — Project Structure**
+
+- Create only the approved package directories.
+- Add required `__init__.py` files.
+- Do not create feature modules or placeholder implementations of future features; they are added in the phase that implements them.
+- Verify Python imports.
+
+**1.6 — Streamlit Application Shell**
+
+- Create `app.py`.
+- Register six pages with `st.navigation` and `st.Page`.
+- Create minimal page entry points.
+- Configure page titles and basic empty states.
+- Confirm navigation works.
+
+**1.7 — Initial Design System**
+
+- Configure the dark Streamlit theme.
+- Implement the basic application layout.
+- Create reusable UI helpers only where immediately needed.
+- Verify consistent English, left-to-right presentation.
+
+**1.8 — Testing Foundation**
+
+- Configure pytest.
+- Create an initial smoke test.
+- Add the GitHub Actions test workflow.
+- Confirm local tests pass.
+
+### Phase 1 Acceptance Criteria
+
+- The project runs from the selected virtual environment.
+- Git tracks the project without tracking `.venv` or secrets.
+- The approved documentation exists in `docs/`.
+- All six pages are accessible.
+- The basic dark theme and navigation work.
+- pytest runs successfully.
+- The initial CI configuration is valid.
+- No future-phase business logic has been implemented.
+
+### Current Progress
+
+As of November 8, 2026:
+
+- Python 3.13.15 — verified.
+- Git 2.55.0 — verified.
+- `.venv` — created and selected.
+- Local Git repository — initialized on `main`.
+- `.gitignore` — created and verified.
+- Task 1.3 Project Documentation — completed; the four approved documents are in `docs/` and have passed a consistency audit.
+- Application code and dependencies — not yet implemented.
+
+## 4. Phase 2 — Import: First Vertical Slice
+
+### Goal
+
+Implement a complete, testable flow from file upload to an active session dataset.
+
+### Tasks
+
+**2.1 — File Reader**
+
+- Implement CSV parsing.
+- Implement XLSX parsing.
+- Support sheet selection.
+- Support configurable header rows.
+- Validate supported file types and file size.
+- Handle malformed files and encoding problems.
+
+**2.2 — Dataset Metadata**
+
+- Capture dataset identity.
+- Capture source filename and import configuration.
+- Capture row and column counts.
+- Inspect column names and inferred types.
+
+**2.3 — Dataset State**
+
+- Initialize protected `original_df`.
+- Initialize `cleaned_df`.
+- Track initial source versions.
+- Implement confirmed dataset replacement.
+- Reset dependent session state when replacing a dataset.
+
+**2.4 — Import Interface**
+
+- Build file upload controls.
+- Build XLSX sheet and header selection.
+- Display the first 10 data rows.
+- Display import summary.
+- Provide meaningful validation and error feedback.
+
+**2.5 — Sample Dataset**
+
+- Create a deterministic synthetic e-commerce CSV using `scripts/generate_sample_data.py`, written to `sample_data/ecommerce_sample.csv`.
+- Include approximately 1,000 rows and 12–15 columns.
+- Include intentional data quality issues, documented in `sample_data/README.md`.
+- Make the sample dataset loadable through the Import page.
+
+**2.6 — Tests**
+
+- Test valid CSV/XLSX imports.
+- Test malformed and unsupported files.
+- Test sheet and header handling.
+- Test dataset replacement behavior.
+- Test original-data protection.
+
+### Phase 2 Acceptance Criteria
+
+- A user can import valid CSV and XLSX files.
+- Sheet and header selection work correctly.
+- File-size and format restrictions are enforced.
+- Preview and metadata are correct.
+- Original and cleaned datasets are initialized safely.
+- Dataset replacement is confirmed and resets dependent work.
+- The sample dataset can be loaded.
+- Relevant tests pass.
+
+## 5. Phase 3 — Profiling & Quality
+
+### Goal
+
+Help users understand datasets and identify quality problems before cleaning.
+
+### Tasks
+
+**3.1 — Dataset Profiling**
+
+- Profile the current Cleaned dataset by default, with an explicit switch to Original.
+- Identify the selected dataset and its version in results.
+- Compute dataset-level statistics.
+- Compute per-column profiles.
+- Detect missing values and exact duplicates.
+- Calculate numeric descriptive statistics.
+- Summarize categorical values.
+- Identify suitable date ranges and distributions.
+
+**3.2 — Profiling Interface**
+
+- Display dataset KPI cards.
+- Build a searchable, sortable column overview.
+- Build column detail views.
+- Display suitable tables and charts.
+- Handle empty or incompatible columns gracefully.
+
+**3.3 — Automatic Quality Checks**
+
+Implement:
+
+1. Missing values.
+2. Exact duplicates.
+3. Mixed types.
+4. Inconsistent text formatting.
+5. IQR outliers.
+6. Completely empty columns.
+
+**3.4 — Custom Quality Rules**
+
+- Define typed rule specifications.
+- Implement Required, Unique, Range, Allowed Values, Date, and Text rules.
+- Support rule configuration and validation.
+- Support saving, editing, and deleting rules.
+- Return Checked, Passed, Failed, and Not Evaluated results.
+- Mark rules referencing missing, renamed, deleted, or incompatible columns as Invalid and report them as Not Evaluated; never redirect rules silently.
+
+**3.5 — Quality Interface**
+
+- Present automatic findings clearly.
+- Distinguish findings from affected rows and cells.
+- Build custom-rule configuration controls.
+- Display rule results and failure details.
+- Avoid unsupported quality scores.
+- Evaluate the current Cleaned dataset by default, with an explicit switch to Original.
+- Tie results to the source dataset and version used, and mark results from older versions Outdated.
+
+**3.6 — Tests**
+
+- Test each automatic check.
+- Test custom-rule behavior.
+- Test missing and incompatible values.
+- Test edge cases and empty datasets.
+- Test profiling accuracy.
+- Test that switching source datasets does not mutate either dataset.
+
+### Phase 3 Acceptance Criteria
+
+- Profiling works on user-selected compatible datasets.
+- All six automatic quality checks produce correct results.
+- Custom rules can be configured and executed.
+- Quality results distinguish relevant counts.
+- Results identify the source dataset and version used.
+- Results are understandable and testable.
+- Relevant automated tests pass.
+
+## 6. Phase 4 — Cleaning & State
+
+### Goal
+
+Provide safe, transparent, reversible data cleaning with reliable version tracking.
+
+### Tasks
+
+**4.1 — Cleaning Operations**
+
+Implement:
+
+- Missing-value handling.
+- Duplicate removal.
+- Text trimming and case conversion.
+- Data-type conversion.
+- Value replacement.
+- Column renaming.
+- Column deletion.
+
+**4.2 — Cleaning Specifications**
+
+- Define structured operation contracts.
+- Validate parameters and column compatibility.
+- Record deterministic operation details.
+- Reject unsupported operations safely.
+
+**4.3 — Preview Workflow**
+
+- Preview changes without mutating active data.
+- Show before/after values.
+- Show affected rows and columns.
+- Show relevant quality impact.
+- Detect stale previews.
+
+**4.4 — Cleaning Pipeline**
+
+- Apply confirmed operations atomically.
+- Maintain ordered applied steps.
+- Replay pipeline operations.
+- Revert to a selected step.
+- Reset cleaned data to original.
+- Track monotonic cleaned-source versions.
+
+**4.5 — Cleaning Interface**
+
+- Build operation configuration controls.
+- Build preview and confirmation flow.
+- Display applied-step history.
+- Add revert and reset confirmations.
+- Display Original versus Cleaned quality-finding comparisons.
+
+**4.6 — Tests**
+
+- Test each cleaning operation.
+- Test preview isolation.
+- Test failed-operation rollback.
+- Test pipeline replay.
+- Test revert and reset.
+- Test source-version changes.
+- Test original-data immutability.
+- Test that quality results become Outdated and affected rules become Invalid after cleaning changes.
+
+### Phase 4 Acceptance Criteria
+
+- Every supported cleaning operation is functional.
+- Preview does not mutate managed state.
+- Changes require explicit confirmation.
+- Applied steps can be replayed and reverted.
+- Reset restores original content.
+- Failed operations leave state unchanged.
+- Original data remains protected.
+- Relevant automated tests pass.
+
+## 7. Phase 5 — Analysis & Visualizations
+
+### Goal
+
+Provide a flexible analytical workspace with reusable results, saved snapshots, and dependency tracking.
+
+### Tasks
+
+**5.1 — Analysis Sources and Workspace**
+
+- Support Original and Cleaned sources.
+- Support compatible saved tables as analysis sources.
+- Maintain temporary analysis results.
+- Track analysis workspace datasets and calculated columns.
+- Prevent analysis operations from modifying managed source datasets.
+- Record the source version of the Enriched workspace, and mark dependent enriched results Outdated when the source changes, requiring explicit regeneration.
+- Provide quick CSV/XLSX export of the current compatible table result.
+
+**5.2 — Filters & Sorting**
+
+- Implement type-aware filters.
+- Support multiple conditions.
+- Support global AND/OR logic.
+- Support multi-column sorting.
+- Provide explicit execution and preview.
+
+**5.3 — Group By & Aggregations**
+
+- Support multiple grouping columns.
+- Support multiple measures.
+- Implement all approved aggregation types.
+- Validate column and operation compatibility.
+- Produce reusable tabular results.
+
+**5.4 — Calculated Columns**
+
+- Implement guided numeric, text, and date calculations.
+- Validate names and expressions.
+- Preview results before adding them.
+- Track dependencies between calculated columns.
+- Warn before deleting dependent columns.
+
+**5.5 — Trend Analysis**
+
+- Support day, week, month, quarter, and year.
+- Support compatible historical aggregations.
+- Implement period-over-period percentage change.
+- Implement moving averages.
+- Handle missing and partial periods transparently.
+
+**5.6 — Visualizations**
+
+Implement Plotly:
+
+- Bar.
+- Line.
+- Scatter.
+- Histogram.
+- Box.
+- Donut.
+
+Provide compatible axis and measure controls, explicit chart generation, and transparent category handling.
+
+**5.7 — Saved Analysis Artifacts**
+
+- Save named analysis tables.
+- Save named charts.
+- Track source references and versions.
+- Track transitive upstream dependencies.
+- Preserve historical snapshots.
+- Mark dependent artifacts Outdated after upstream changes.
+- Allow viewing outdated snapshots with warnings.
+- Support dependency-aware deletion handling.
+
+**5.8 — Tests**
+
+- Test filters and sorting.
+- Test all aggregation operations.
+- Test calculated-column behavior.
+- Test trend calculations.
+- Test chart-data preparation.
+- Test saved artifact provenance.
+- Test transitive dependency invalidation.
+- Test enriched workspace freshness.
+- Test snapshot immutability.
+
+### Phase 5 Acceptance Criteria
+
+- All five analysis work areas function.
+- Users can select compatible data sources.
+- Results can be saved and reused.
+- All six chart types are supported.
+- Analysis does not mutate Original or Cleaned.
+- Snapshot versions and dependencies are correct.
+- Outdated artifacts are identified across dependency chains.
+- Relevant automated tests pass.
+
+## 8. Phase 6 — Export, Hardening & Deployment
+
+### Goal
+
+Complete the end-to-end workflow, verify reliability, and publish the MVP.
+
+### Tasks
+
+**6.1 — Tabular Export**
+
+- Export available datasets and saved tables: Original, Cleaned, Enriched analysis data, filtered data saved as analysis tables, and saved analysis tables.
+- Export underlying chart data.
+- Support CSV and XLSX.
+- List only managed datasets and saved artifacts; temporary analysis results must be saved first.
+- Preserve complete results beyond preview limits.
+- Validate filenames and output compatibility.
+
+**6.2 — Chart Export**
+
+- Export saved Plotly charts as PNG using Kaleido (proposed dependency).
+- Verify Kaleido's runtime and browser requirements locally and on Streamlit Community Cloud; chart export is not complete until this is verified.
+- Support access to underlying chart data in CSV/XLSX.
+- Handle export failures clearly.
+
+**6.3 — PDF Quality Report**
+
+Build a configurable PDF report with seven selectable sections:
+
+1. Executive Summary.
+2. Dataset Profile.
+3. Automatic Quality Findings.
+4. Custom Validation Results.
+5. Cleaning History.
+6. Original vs Cleaned Comparison.
+7. Notes & Limitations.
+
+**6.4 — Export Interface**
+
+- Show only available artifacts.
+- Provide appropriate format choices.
+- Warn when exporting Outdated snapshots.
+- Display export validation and error feedback.
+
+**6.5 — End-to-End Testing**
+
+Verify the complete workflow:
+
+Import → Profiling → Quality → Cleaning → Analysis → Export.
+
+Test with:
+
+- Sample e-commerce data.
+- Small edge-case datasets.
+- CSV and XLSX inputs.
+- Representative larger datasets.
+
+**6.6 — Performance and Reliability**
+
+- Benchmark representative processing operations.
+- Investigate unnecessary copies and recalculations.
+- Improve error handling.
+- Review resource usage.
+- Verify no unsupported data truncation.
+
+**6.7 — Documentation**
+
+- Complete README.
+- Document installation and local execution.
+- Document application features.
+- Document limitations and supported formats.
+- Include testing and deployment instructions.
+
+**6.8 — Deployment**
+
+- Prepare GitHub repository.
+- Verify dependency installation in a clean environment.
+- Deploy to Streamlit Community Cloud.
+- Verify all six pages and representative workflows in the deployed application, including PNG chart export.
+
+### Phase 6 Acceptance Criteria
+
+- All required export formats work.
+- The PDF report supports the seven approved sections.
+- Outdated artifacts remain clearly identified during export.
+- End-to-end workflows pass.
+- Relevant performance tests have been evaluated.
+- Documentation is complete.
+- CI passes.
+- The deployed application works correctly.
+- No secrets or local environment files are committed.
+
+## 9. Quality Gates
+
+A phase may be marked complete only after:
+
+1. Its required functionality is implemented.
+2. Relevant tests pass.
+3. Important edge cases are reviewed.
+4. Architectural rules are respected.
+5. User-facing behavior is manually checked.
+6. Known limitations are documented.
+7. The user approves the milestone.
+
+Passing automated tests alone is not sufficient for milestone approval.
+
+## 10. Git and Commit Policy
+
+- Use `main` as the initial local branch.
+- Keep commits focused and understandable.
+- Review changes before staging and committing.
+- Do not include virtual environments, secrets, caches, or generated temporary files.
+- Use meaningful commit messages.
+- Do not push to GitHub without approval.
+- Do not commit automatically at the end of a Claude Code task.
+
+Recommended commit message examples:
+
+- `chore: initialize project foundation`
+- `docs: add approved project specifications`
+- `feat: implement csv and xlsx import`
+- `test: cover cleaning pipeline replay`
+- `fix: preserve saved artifact freshness metadata`
+
+## 11. Claude Code Collaboration Protocol
+
+Claude Code is the implementation assistant. Product and architecture decisions remain under user review.
+
+For each task, Claude Code should:
+
+1. Read the relevant approved documentation.
+2. Inspect only the necessary existing files.
+3. Present a short implementation plan.
+4. Wait for approval before writing code when requested.
+5. Implement only the authorized scope.
+6. Run relevant checks.
+7. Summarize created and modified files.
+8. Report test outcomes and known limitations.
+9. Stop and wait for review.
+
+Claude Code must not interpret an approved phase as authorization to implement the entire phase in one step.
+
+## 12. Change Management
+
+If implementation reveals an ambiguity or conflict:
+
+- Identify the affected requirement.
+- Explain the problem.
+- Propose one or more practical solutions.
+- Describe consequences for the architecture and schedule.
+- Wait for approval before changing the agreed behavior.
+
+Approved documents must be updated when an approved decision materially changes their contents.
+
+The product specification remains the authority for product behavior.
+
+The architecture document remains the authority for module boundaries and state rules.
+
+The design system remains the authority for visual presentation.
+
+The development plan remains the authority for implementation order and quality gates.
+
+## 13. Final MVP Definition of Done
+
+The MVP is complete when:
+
+- All six pages are implemented.
+- The approved import, profiling, quality, cleaning, analysis, and export capabilities function.
+- Original data is protected.
+- Cleaning history is replayable and reversible.
+- Analysis snapshots preserve correct version and dependency metadata.
+- Outdated results are clearly marked.
+- Automated tests and CI pass.
+- The interface follows the approved design system.
+- Documentation is sufficient for another developer to run the project.
+- The application is deployed and verified.
+- The user approves final completion.
+
+**Final principle:** Build the smallest correct, tested, reviewable increment that moves the product toward the approved MVP.

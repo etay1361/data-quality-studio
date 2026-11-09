@@ -1,0 +1,547 @@
+# Data Quality & Analysis Studio
+## Product Specification — MVP v1.1
+
+- **Status:** Approved — MVP v1.1
+- **Product:** Data Quality & Analysis Studio
+- **Platform:** Streamlit Web Application
+- **Language:** English
+- **Primary Audience:** Data analysts, students, and professionals working with tabular datasets
+- **Technical Architecture:** ARCHITECTURE.md v1.2 — Approved
+- **Design System:** DESIGN_SYSTEM.md v1.1 — Approved
+- **Development Plan:** DEVELOPMENT_PLAN.md v1.1 — Approved
+
+---
+
+## 1. Product Vision
+
+Data Quality & Analysis Studio is a professional, interactive web application that allows users to import, understand, validate, clean, analyze, visualize, and export tabular data.
+
+The application combines essential data quality and exploratory analysis capabilities into a single, transparent workflow.
+
+The product should demonstrate practical data engineering, data analysis, and software development skills while remaining useful as a standalone tool.
+
+### Primary Objectives
+
+- Simplify the initial exploration of unfamiliar datasets.
+- Identify common data quality issues.
+- Enable controlled, reversible cleaning operations.
+- Provide flexible analytical capabilities without requiring users to write code.
+- Generate reusable tables, visualizations, and reports.
+- Preserve transparency around data transformations and dependencies.
+
+## 2. Target Users
+
+The MVP is intended for:
+
+- Junior and intermediate data analysts.
+- Data analytics students.
+- Professionals exploring CSV and Excel datasets.
+- Users who need basic data quality assessment without writing Python.
+
+The interface must remain understandable to non-programmers while supporting meaningful analytical workflows.
+
+## 3. Product Scope
+
+The application contains six primary pages:
+
+1. Import
+2. Profiling
+3. Quality
+4. Cleaning
+5. Analysis
+6. Export
+
+The MVP supports one active dataset per session.
+
+All processing occurs within the active Streamlit session. Persistent user accounts, databases, and project storage are outside the MVP scope.
+
+## 4. Import
+
+### Supported Formats
+
+- CSV
+- XLSX
+
+### Import Capabilities
+
+- Upload files up to 20 MB.
+- Select an Excel worksheet when applicable.
+- Select the row containing column headers.
+- Preview the first 10 data rows before confirming the import.
+- Display basic file and dataset metadata.
+- Detect and explain invalid or unsupported inputs.
+- Confirm before replacing an existing active dataset.
+
+### Sample Dataset
+
+Provide a synthetic e-commerce dataset containing approximately 1,000 rows and 12–15 columns.
+
+The sample should include realistic data quality issues for demonstrating the application's capabilities.
+
+### Dataset Lifecycle
+
+Importing a new dataset establishes:
+
+- A protected Original dataset.
+- An initial Cleaned dataset.
+- Dataset identity and import metadata.
+- The initial version state.
+
+Replacing the active dataset clears dependent session work after user confirmation.
+
+## 5. Profiling
+
+### Source Dataset
+
+- Profiling uses the current Cleaned dataset by default.
+- Users can explicitly switch to Original.
+- Results identify the selected dataset and its version.
+- Switching sources must not mutate either dataset.
+
+### Dataset Overview
+
+Display:
+
+- Total row count.
+- Total column count.
+- Missing-value count and percentage.
+- Exact duplicate-row count.
+- Column data-type summary.
+
+### Column-Level Profiling
+
+Provide:
+
+- Column name and inferred type.
+- Missing-value count and percentage.
+- Unique-value count.
+- Numeric descriptive statistics where applicable.
+- Top five categorical values where applicable.
+- Date range and distribution where applicable.
+
+### User Interface
+
+- Searchable and sortable column overview.
+- Individual column details.
+- Suitable charts and tables.
+- Clear handling of unsupported or incompatible column types.
+- Explicit distinction between displayed previews and underlying full results.
+
+## 6. Quality
+
+### Source Dataset
+
+- Quality evaluation uses the current Cleaned dataset by default.
+- Users can explicitly switch to Original.
+- Results identify the selected dataset and its version.
+- Switching sources must not mutate either dataset.
+
+### Automatic Quality Checks
+
+Implement six automatic checks:
+
+1. Missing values.
+2. Exact duplicate rows.
+3. Mixed data types.
+4. Inconsistent text formatting, including whitespace and case.
+5. Numeric outliers using the interquartile range (IQR) method.
+6. Completely empty columns.
+
+### Reporting Requirements
+
+- Display individual findings.
+- Distinguish the number of findings from affected rows and cells.
+- Explain the meaning of each issue.
+- Avoid unsupported overall quality scores.
+- Do not silently discard or hide problematic data.
+
+### Custom Quality Rules
+
+Support user-defined rules:
+
+- Required.
+- Unique.
+- Range.
+- Allowed Values.
+- Date.
+- Text.
+
+The rule builder must use compatible inputs based on the selected column and rule type.
+
+Users must be able to create, save, edit, delete, and execute rules.
+
+Rule results must distinguish:
+
+- Checked.
+- Passed.
+- Failed.
+- Not Evaluated.
+
+### Rule Validity
+
+- Saved custom rule definitions remain available after cleaning changes.
+- Replacing the active dataset clears its custom rules and quality results, as part of the dependent session work cleared on replacement.
+- A rule that references a missing, renamed, deleted, or incompatible column is marked Invalid, and its results are reported as Not Evaluated until the user corrects it.
+- Rules must never be silently redirected to different columns.
+
+### Result Freshness
+
+- Quality evaluation results are tied to the source dataset and version used.
+- Results from an older version must not be presented as current.
+- Historical results may be preserved where appropriate, clearly marked Outdated.
+- Re-running checks produces results for the current version of the selected dataset.
+
+## 7. Cleaning
+
+### Supported Operations
+
+- Missing-value handling.
+- Duplicate-row removal.
+- Text trimming.
+- Text case normalization.
+- Data-type conversion.
+- Value replacement.
+- Column renaming.
+- Column deletion.
+
+### Missing-Value Options
+
+Where compatible, support:
+
+- Leave unchanged.
+- Fill with a user-specified typed value.
+- Mean.
+- Median.
+- Mode.
+- Forward fill.
+- Backward fill.
+- Drop affected rows.
+
+### Duplicate Handling
+
+Support removing exact duplicate rows while keeping the first occurrence.
+
+### Cleaning Workflow
+
+Every cleaning operation follows:
+
+**Configure → Validate → Preview → Confirm & Apply**
+
+The preview must show relevant before-and-after information and quality impact.
+
+Previewing an operation must never mutate the active dataset.
+
+### Applied Steps
+
+Maintain an ordered cleaning history.
+
+Users must be able to:
+
+- Inspect applied steps.
+- Revert to a selected step.
+- Reset Cleaned to Original.
+
+Revert and reset require confirmation.
+
+A failed operation must not partially modify managed data.
+
+### Data Protection
+
+- Original data must remain unchanged.
+- Cleaning affects the managed Cleaned dataset only.
+- Applied operations must be reproducible.
+- Source version changes must be tracked.
+
+## 8. Analysis
+
+The Analysis page provides five work areas, organized using collapsible sections.
+
+### 8.1 Filters & Sorting
+
+- Select a compatible analysis source.
+- Create multiple typed filter conditions.
+- Combine conditions using global AND or OR logic.
+- Apply multi-column sorting.
+- Execute filters explicitly.
+- Preview results.
+- Save named result tables.
+- Quick-export the current compatible result table to CSV or XLSX (see section 9).
+
+### 8.2 Group By & Aggregations
+
+- Select one or more grouping dimensions.
+- Select one or more measures.
+- Apply compatible aggregations.
+
+Supported aggregations:
+
+- Row count.
+- Non-null count.
+- Distinct count.
+- Sum.
+- Average.
+- Minimum.
+- Maximum.
+- Median.
+- Standard deviation.
+
+Display and save resulting tables.
+
+### 8.3 Calculated Columns
+
+Provide a guided builder for:
+
+- Numeric calculations.
+- Text transformations.
+- Date calculations.
+
+Requirements:
+
+- User-defined unique column names.
+- Input validation.
+- Result preview.
+- An Enriched analysis workspace.
+- Dependency warnings when deleting calculated columns.
+
+Calculated columns must not modify Original or Cleaned.
+
+The Enriched workspace retains its source version and dependency information. When an upstream source changes, dependent enriched results become Outdated and must be explicitly regenerated or recreated by the user.
+
+### 8.4 Trend Analysis
+
+Support time-based analysis by:
+
+- Day.
+- Week.
+- Month.
+- Quarter.
+- Year.
+
+Capabilities:
+
+- Historical aggregations.
+- Period-over-period percentage change.
+- Moving averages.
+- Transparent handling of missing periods.
+- Transparent handling of partial periods.
+
+Forecasting is not part of the MVP.
+
+### 8.5 Visualizations
+
+Support six Plotly chart types:
+
+1. Bar.
+2. Line.
+3. Scatter.
+4. Histogram.
+5. Box.
+6. Donut.
+
+Users can configure compatible:
+
+- Data source.
+- Category and axis fields.
+- Measures and aggregations.
+- Chart-specific options.
+
+Charts must be generated through an explicit action.
+
+Support multiple saved charts, PNG export, and access to underlying chart data.
+
+High-cardinality categories must be handled transparently through appropriate Top N, pagination, or Other-category behavior.
+
+Do not silently omit categories.
+
+## 9. Analysis Sources and Saved Artifacts
+
+### Sources
+
+Users may analyze:
+
+- Original.
+- Cleaned.
+- Compatible saved analysis tables.
+- Supported analysis workspace datasets.
+
+Cleaned is the default analysis source.
+
+### Saved Artifacts
+
+Users can save:
+
+- Named analysis tables.
+- Named charts.
+
+Saved artifacts must retain:
+
+- A unique identity.
+- A historical snapshot.
+- Source information.
+- Relevant source versions.
+- Dependency metadata.
+
+### Dependency Management
+
+When an upstream source changes:
+
+- Dependent saved artifacts become Outdated.
+- Outdated artifacts remain viewable.
+- Outdated artifacts remain exportable with warnings.
+- Artifacts are not automatically recalculated.
+- Downstream dependencies must be tracked transitively.
+- Dependent enriched workspace results also become Outdated.
+- Historical snapshots are never silently rebuilt or overwritten; users must explicitly regenerate or recreate affected results.
+
+Deleting a source or calculated column must account for dependent artifacts.
+
+The application must never present an outdated result as current without a warning.
+
+### Quick Export from Analysis
+
+- The Analysis page allows quick CSV/XLSX export of the current compatible table result.
+- Temporary analysis results must be saved as named artifacts before they become available on the Export page.
+
+## 10. Export Center
+
+The Export page presents available session artifacts: managed datasets and saved artifacts.
+
+### Supported Exports
+
+- Original dataset: CSV/XLSX.
+- Cleaned dataset: CSV/XLSX.
+- Enriched analysis data, where available: CSV/XLSX.
+- Filtered data, where available: CSV/XLSX — through quick export on the Analysis page, or on the Export page once saved as a named analysis table.
+- Saved analysis tables: CSV/XLSX.
+- Saved charts: PNG.
+- Underlying chart data: CSV/XLSX.
+- Quality report: PDF.
+
+Exports must preserve the full selected artifact, not merely the visible preview.
+
+### PDF Quality Report
+
+The report must support seven individually selectable sections:
+
+1. Executive Summary.
+2. Dataset Profile.
+3. Automatic Quality Findings.
+4. Custom Validation Results.
+5. Cleaning History.
+6. Original vs Cleaned Comparison.
+7. Notes & Limitations.
+
+Only available and relevant content should be included.
+
+The user must be informed when an export contains an Outdated artifact.
+
+The MVP does not require export history.
+
+## 11. Session and State Management
+
+- One active dataset per session.
+- No persistent project save/load.
+- No user authentication.
+- No database storage.
+- Original data remains protected.
+- Cleaned data has explicit version tracking.
+- Analysis workspaces remain separate from managed source datasets.
+- Saved artifacts preserve historical snapshots.
+- Quality results and enriched workspace results record the source dataset version they were produced from.
+- Dependencies determine artifact freshness.
+- Upstream changes do not silently recalculate saved artifacts.
+- Dataset replacement clears dependent work after confirmation.
+
+## 12. User Experience
+
+The interface must follow the approved Design System.
+
+### Visual Direction
+
+**Dark Analytics + Professional Minimal**
+
+### General Requirements
+
+- English-only interface.
+- Left-to-right layout.
+- Narrow left sidebar.
+- Six clear navigation pages.
+- Consistent KPI cards, tables, charts, and feedback.
+- Descriptive error messages.
+- Explicit confirmation of destructive actions.
+- Visible Outdated warnings.
+- Desktop-first design.
+
+## 13. Technical and Performance Requirements
+
+### Core Technology
+
+- Python 3.13.
+- Streamlit.
+- Pandas and NumPy.
+- Plotly.
+- openpyxl.
+- ReportLab.
+- Kaleido (proposed, for Plotly PNG export; its runtime and browser requirements and its compatibility with Streamlit Community Cloud must be verified before chart export is considered complete).
+- pytest.
+- Git and GitHub Actions.
+- Streamlit Community Cloud.
+
+### File and Dataset Limits
+
+- Maximum uploaded file size: 20 MB.
+- Target representative dataset size: approximately 100,000 rows × 20 columns, subject to performance benchmarking.
+
+The application must not claim guaranteed performance without testing.
+
+### Engineering Requirements
+
+- Modular architecture.
+- Streamlit-independent processing logic.
+- Explicit validation and error handling.
+- Automated unit and integration tests.
+- Performance tests for representative workloads.
+- Maintainable dependency management.
+
+## 14. Out of Scope for MVP
+
+The following are explicitly excluded:
+
+- User accounts and authentication.
+- Persistent cloud project storage.
+- Direct database connections.
+- Multi-user collaboration.
+- Background processing jobs.
+- Machine learning and anomaly detection.
+- Forecasting.
+- Scheduled reports.
+- Automated data pipelines.
+- Mobile-native application.
+- Light Mode implementation.
+- Export history.
+
+These may be considered for future versions.
+
+## 15. MVP Acceptance Criteria
+
+The MVP is acceptable when:
+
+1. All six pages are implemented and usable.
+2. CSV and XLSX import works with the approved configuration options.
+3. Dataset profiling produces correct summaries.
+4. All six automatic quality checks are implemented.
+5. Custom quality rules can be managed and executed.
+6. Cleaning operations support preview, confirmation, history, revert, and reset.
+7. Original data remains protected.
+8. All five analysis work areas are functional.
+9. All six supported chart types are available.
+10. Saved tables and charts preserve snapshots and provenance.
+11. Outdated artifacts are identified across dependency chains.
+12. CSV, XLSX, PNG, and PDF exports work as specified.
+13. Relevant automated tests pass.
+14. The application follows the approved architecture and design system.
+15. The deployed application supports the complete end-to-end workflow.
+
+---
+
+**Product Principle:** Every operation should help users understand their data while preserving control, transparency, and reproducibility.
