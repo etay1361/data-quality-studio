@@ -1,0 +1,5 @@
+# Development and CI dependencies. Installs the runtime dependencies as well.
+-r requirements.txt
+pytest~=9.2.0
+# Exact pin: formatter and lint output can change between Ruff releases.
+ruff==0.17.4

@@ -1,0 +1,32 @@
+[project]
+name = "data-quality-studio"
+version = "0.1.0"
+description = "Streamlit application for importing, profiling, validating, cleaning, analyzing, and exporting tabular data."
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+# Dependencies are declared in requirements.txt and requirements-dev.txt.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+# importlib mode lets test files in different folders share a basename.
+addopts = "-ra --strict-markers --import-mode=importlib"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # import sorting
+    "B",   # bugbear
+    "UP",  # pyupgrade
+    "SIM", # simplifications
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["core", "pages", "state", "ui"]

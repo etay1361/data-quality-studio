@@ -1,0 +1,48 @@
+# Streamlit configuration for Data Quality & Analysis Studio.
+# Theme values mirror the design tokens in ui/styles.py (docs/DESIGN_SYSTEM.md v1.1).
+# tests/unit/test_design_tokens.py checks that the two stay in sync.
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#38BDF8"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#172438"
+textColor = "#F1F5F9"
+linkColor = "#38BDF8"
+borderColor = "#29394D"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "10px"
+
+# Inter where available, with a system sans-serif fallback.
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+# h1 = page title (30 px), h2 = section heading (22 px), h3 = subsection (18 px).
+headingFontSizes = ["1.875rem", "1.375rem", "1.125rem"]
+metricValueFontSize = "1.75rem"
+
+# Semantic colours: success, warning, error, info.
+greenColor = "#0CA30C"
+yellowColor = "#FAB219"
+redColor = "#D03B3B"
+blueColor = "#38BDF8"
+
+dataframeBorderColor = "#29394D"
+dataframeHeaderBackgroundColor = "#203149"
+
+chartCategoricalColors = [
+    "#3987E5",
+    "#D95926",
+    "#199E70",
+    "#C98500",
+    "#D55181",
+    "#008300",
+    "#9085E9",
+    "#E66767",
+]
+
+[theme.sidebar]
+backgroundColor = "#101B2D"
+secondaryBackgroundColor = "#172438"

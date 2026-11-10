@@ -1,0 +1,73 @@
+"""Application entry point: page configuration, navigation, and session setup.
+
+Business logic does not belong here (ARCHITECTURE.md, section 4.1).
+Run with: streamlit run app.py
+"""
+
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+
+import streamlit as st
+
+from pages import (
+    analysis_page,
+    cleaning_page,
+    export_page,
+    import_page,
+    profiling_page,
+    quality_page,
+)
+from state import session_manager
+from ui import sidebar
+
+# Navigation order follows PRODUCT_SPEC.md, section 3.
+PAGE_MODULES: Sequence[ModuleType] = (
+    import_page,
+    profiling_page,
+    quality_page,
+    cleaning_page,
+    analysis_page,
+    export_page,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+
+def page_script(module: ModuleType) -> str:
+    """Return a page module's script path relative to the project root."""
+    return Path(module.__file__).resolve().relative_to(PROJECT_ROOT).as_posix()
+
+
+def build_pages() -> list[st.Page]:
+    """Create the six navigation pages. Import is the default page."""
+    return [
+        st.Page(
+            page_script(module),
+            title=module.TITLE,
+            icon=module.ICON,
+            url_path=module.URL_PATH or None,
+            default=module is import_page,
+        )
+        for module in PAGE_MODULES
+    ]
+
+
+def main() -> None:
+    st.set_page_config(
+        page_title=sidebar.APP_NAME,
+        page_icon=":material/insights:",
+        layout="wide",
+        # "auto" keeps the sidebar open on desktop but collapsed on small screens,
+        # where an expanded sidebar would cover most of the page.
+        initial_sidebar_state="auto",
+    )
+    session_manager.initialize_session(st.session_state)
+    navigation = st.navigation(build_pages(), position="sidebar")
+    sidebar.render_sidebar(has_active_dataset=session_manager.has_active_dataset(st.session_state))
+    navigation.run()
+
+
+# Streamlit runs this file as __main__; importing it (for example in tests) has no side effects.
+if __name__ == "__main__":
+    main()

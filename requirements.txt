@@ -1,0 +1,9 @@
+# Runtime dependencies for Data Quality & Analysis Studio.
+# Compatible-release pins (~=) allow patch updates only, for reproducible installs.
+# Approved stack: docs/ARCHITECTURE.md, section 2.
+streamlit~=1.67.0
+pandas~=3.1.1
+numpy~=2.5.4
+plotly~=7.1.0
+openpyxl~=3.1.5
+reportlab~=5.1.0
