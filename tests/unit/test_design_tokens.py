@@ -90,6 +90,13 @@ def test_theme_is_dark_and_mirrors_core_tokens(theme: dict[str, Any]) -> None:
     assert theme["baseRadius"] == f"{styles.BASE_RADIUS_PX}px"
 
 
+def test_inline_code_uses_text_tokens_not_a_status_color(theme: dict[str, Any]) -> None:
+    colors = styles.CORE_COLORS
+    assert theme["codeTextColor"] == colors["text_primary"]
+    assert theme["codeBackgroundColor"] == colors["surface_elevated"]
+    assert theme["codeTextColor"] not in styles.SEMANTIC_COLORS.values()
+
+
 def test_theme_mirrors_semantic_and_chart_tokens(theme: dict[str, Any]) -> None:
     semantic = styles.SEMANTIC_COLORS
     assert theme["greenColor"] == semantic["success"]

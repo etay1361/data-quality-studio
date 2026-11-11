@@ -10,7 +10,9 @@ from types import ModuleType
 
 import streamlit as st
 
-from pages import (
+from state import dataset_manager, session_manager
+from ui import sidebar
+from views import (
     analysis_page,
     cleaning_page,
     export_page,
@@ -18,8 +20,6 @@ from pages import (
     profiling_page,
     quality_page,
 )
-from state import session_manager
-from ui import sidebar
 
 # Navigation order follows PRODUCT_SPEC.md, section 3.
 PAGE_MODULES: Sequence[ModuleType] = (
@@ -64,7 +64,11 @@ def main() -> None:
     )
     session_manager.initialize_session(st.session_state)
     navigation = st.navigation(build_pages(), position="sidebar")
-    sidebar.render_sidebar(has_active_dataset=session_manager.has_active_dataset(st.session_state))
+    metadata = dataset_manager.get_metadata(st.session_state)
+    sidebar.render_sidebar(
+        has_active_dataset=session_manager.has_active_dataset(st.session_state),
+        dataset_name=metadata.source_name if metadata else None,
+    )
     navigation.run()
 
 

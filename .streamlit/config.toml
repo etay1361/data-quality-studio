@@ -5,6 +5,11 @@
 [browser]
 gatherUsageStats = false
 
+[server]
+# Upload limit in MB (PRODUCT_SPEC.md, section 4). core/ingestion/file_reader.py
+# enforces the same limit on the server side; a test keeps the two in sync.
+maxUploadSize = 20
+
 [theme]
 base = "dark"
 primaryColor = "#38BDF8"
@@ -28,6 +33,12 @@ greenColor = "#0CA30C"
 yellowColor = "#FAB219"
 redColor = "#D03B3B"
 blueColor = "#38BDF8"
+
+# Inline code shows untrusted names literally (ui/components.py, inline_code). Without
+# these settings Streamlit colours code text green, which the design system reserves
+# for success states.
+codeTextColor = "#F1F5F9"
+codeBackgroundColor = "#203149"
 
 dataframeBorderColor = "#29394D"
 dataframeHeaderBackgroundColor = "#203149"

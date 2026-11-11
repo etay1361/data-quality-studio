@@ -2,13 +2,59 @@
 
 Components receive everything they display as explicit arguments and do not read
 or mutate session state.
+
+Untrusted text. File names, worksheet names, and column names come from user files.
+Never interpolate them into Markdown directly; wrap them with ``inline_code`` (which
+Streamlit renders literally) or show them in a dataframe, which renders plain text.
 """
 
+import re
 from collections.abc import Sequence
 
+import pandas as pd
 import streamlit as st
 
 from ui.styles import STATUS_BADGE_COLORS
+
+_BACKTICK_RUN = re.compile(r"`+")
+
+
+def inline_code(text: str) -> str:
+    """Return Markdown that displays ``text`` literally, as inline code.
+
+    Inside a code span, Markdown, HTML, LaTeX, emoji shortcodes, and Streamlit
+    directives are not interpreted. The fence is longer than any backtick run in the
+    text, and one space of padding on each side is removed again by the Markdown
+    renderer, so leading and trailing spaces in the text are preserved.
+    """
+    flat = " ".join(str(text).splitlines())  # a code span cannot contain line breaks
+    longest = max((len(run) for run in _BACKTICK_RUN.findall(flat)), default=0)
+    fence = "`" * (longest + 1)
+    return f"{fence} {flat} {fence}"
+
+
+def format_file_size(size_bytes: int) -> str:
+    """Format a byte count for display, using 1 KB = 1,024 bytes."""
+    if size_bytes < 1024:
+        return f"{size_bytes:,} bytes"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:,.1f} KB"
+    return f"{size_bytes / (1024 * 1024):,.1f} MB"
+
+
+def display_frame(data: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy of ``data`` that Streamlit can display without type errors.
+
+    Columns that hold a mix of Python types (for example numbers and text from one
+    worksheet column) are shown as text. Missing values stay missing. The managed data
+    is not changed.
+    """
+    shown = data.copy(deep=False)
+    for index, dtype in enumerate(shown.dtypes):
+        if pd.api.types.is_object_dtype(dtype):
+            column = shown.iloc[:, index]
+            shown.isetitem(index, column.astype(str).where(column.notna(), None))
+    return shown
 
 
 def page_header(title: str, description: str) -> None:
@@ -42,7 +88,7 @@ def dataset_required(page_name: str) -> None:
         )
         st.markdown(
             f"{page_name} works on an imported dataset. "
-            "Import a CSV or XLSX file on the **Import** page once dataset import is available."
+            "Import a CSV or XLSX file, or load the sample dataset, on the **Import** page."
         )
 
 

@@ -2,13 +2,14 @@
 
 import streamlit as st
 
+from ui.components import inline_code
 from ui.styles import STATUS_BADGE_COLORS
 
 APP_NAME = "Data Quality & Analysis Studio"
-BUILD_LABEL = "Development build · Phase 1 Foundation"
+BUILD_LABEL = "Development build · Phase 2 Import"
 
 
-def render_sidebar(*, has_active_dataset: bool) -> None:
+def render_sidebar(*, has_active_dataset: bool, dataset_name: str | None = None) -> None:
     """Render the application identity and the active dataset status."""
     with st.sidebar:
         st.markdown(f"**{APP_NAME}**")
@@ -18,6 +19,8 @@ def render_sidebar(*, has_active_dataset: bool) -> None:
                 icon=":material/dataset:",
                 color=STATUS_BADGE_COLORS["success"],
             )
+            if dataset_name:
+                st.markdown(inline_code(dataset_name))
         else:
             st.badge(
                 "No dataset loaded",

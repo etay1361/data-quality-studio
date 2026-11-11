@@ -72,7 +72,7 @@ data-quality-studio/
 │
 ├── app.py
 │
-├── pages/
+├── views/
 │   ├── __init__.py
 │   ├── import_page.py
 │   ├── profiling_page.py
@@ -161,6 +161,10 @@ data-quality-studio/
 └── README.md
 ```
 
+### Page Modules Directory
+
+Page modules live in `views/`, not `pages/`. Streamlit treats a `pages/` folder next to the main script as a legacy multipage app: a freshly started server can run a page script directly (for example at `/import_page`), bypassing the navigation, sidebar, and session setup in `app.py`. Naming the folder `views/` keeps `st.navigation` in `app.py` as the only routing mechanism.
+
 ### Sample Data
 
 - `scripts/generate_sample_data.py` deterministically generates `sample_data/ecommerce_sample.csv`.
@@ -184,7 +188,7 @@ Use `st.navigation` and `st.Page` for navigation.
 
 Business logic must not be implemented in `app.py`.
 
-### 4.2 Presentation Layer — `pages/` and `ui/`
+### 4.2 Presentation Layer — `views/` and `ui/`
 
 The presentation layer handles:
 
@@ -195,7 +199,7 @@ The presentation layer handles:
 - Displaying tables and charts.
 - Triggering approved operations.
 
-`pages/` contains page-specific presentation logic.
+`views/` contains page-specific presentation logic.
 
 `ui/` contains reusable presentation components and styling.
 
@@ -244,7 +248,7 @@ app.py -----------------> ui/
   |  \
   |   \---------------> state/   (session initialization only)
   v
-pages/ ----------------> ui/
+views/ ----------------> ui/
   |  \
   |   \---------------> core/    (read-only, pure functions)
   v
@@ -254,14 +258,14 @@ state/
 core/
 ```
 
-Read-only operations in `pages/` may call pure `core/` functions directly.
+Read-only operations in `views/` may call pure `core/` functions directly.
 
 Permitted dependencies:
 
 | Module | May import |
 |---|---|
-| `app.py` | `pages/` (page registration), `ui/` (shell and styling), `state/` (session initialization only) |
-| `pages/` | `ui/`, `state/`, `core/` (read-only, pure functions) |
+| `app.py` | `views/` (page registration), `ui/` (shell and styling), `state/` (session initialization only) |
+| `views/` | `ui/`, `state/`, `core/` (read-only, pure functions) |
 | `ui/` | Streamlit and `core/common/` contracts only |
 | `state/` | `core/` |
 | `core/` | Standard library and approved data-processing dependencies only |
@@ -271,8 +275,8 @@ Permitted dependencies:
 The following are prohibited:
 
 - `core/` importing Streamlit.
-- `core/` importing `pages/` or `ui/`.
-- `ui/` importing `state/` or `pages/`, or reading or mutating `st.session_state` directly.
+- `core/` importing `views/` or `ui/`.
+- `ui/` importing `state/` or `views/`, or reading or mutating `st.session_state` directly.
 - `state/` importing page modules or `ui/`.
 - `app.py` containing business logic or mutating managed state beyond session initialization.
 - Circular dependencies between packages.

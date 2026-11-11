@@ -126,15 +126,25 @@ Establish a clean, reproducible Python/Streamlit development environment and a m
 
 ### Current Progress
 
-As of November 8, 2026:
+As of November 11, 2026:
 
-- Python 3.13.15 — verified.
-- Git 2.55.0 — verified.
-- `.venv` — created and selected.
-- Local Git repository — initialized on `main`.
-- `.gitignore` — created and verified.
-- Task 1.3 Project Documentation — completed; the four approved documents are in `docs/` and have passed a consistency audit.
-- Application code and dependencies — not yet implemented.
+- **Phase 1 — Project Foundation:** completed and committed (`feat: complete phase 1 foundation`).
+  - Python 3.13 environment, Git repository, and private GitHub repository.
+  - The four approved documents in `docs/`.
+  - Dependencies, `pyproject.toml`, and GitHub Actions CI.
+  - Six-page application shell, dark theme, and design tokens.
+  - pytest and Ruff checks.
+- **Phase 2 — Import:** completed, reviewed, and accepted after manual user acceptance testing.
+  - CSV and XLSX import with the 20 MB limit enforced on the server.
+  - Worksheet selection and header-row selection.
+  - Preview of the first 10 data rows, with file and dataset metadata.
+  - Synthetic e-commerce sample dataset with documented quality issues.
+  - Protected Original and initial Cleaned datasets.
+  - Confirmation before replacing an active dataset.
+  - Session persistence across reruns and page navigation.
+  - Clear handling of invalid, malformed, and unsupported files.
+  - Page modules moved from `pages/` to `views/` to avoid Streamlit's legacy multipage routing (ARCHITECTURE.md, section 3).
+- **Next phase:** Phase 3 — Profiling & Quality. Not started.
 
 ## 4. Phase 2 — Import: First Vertical Slice
 
