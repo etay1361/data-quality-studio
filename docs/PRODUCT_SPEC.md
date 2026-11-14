@@ -68,6 +68,10 @@ All processing occurs within the active Streamlit session. Persistent user accou
 - Select an Excel worksheet when applicable.
 - Select the row containing column headers.
 - Preview the first 10 data rows before confirming the import.
+- Preserve values exactly: only empty cells are missing values, and text such as `N/A` stays text (reported in the preview).
+- Read CSV values as exact text and convert a column to numbers or booleans only when no value changes. Columns with leading zeros (`007`), more than 15 significant digits, or spaces around numbers stay text. Dates are not converted on import.
+- Let the user review CSV column types: keep any column as text, or convert a numeric-looking column to numbers. A conversion that changes values shows what changes, with examples, and requires explicit acceptance. Columns that contain non-numeric values cannot be converted on import, because those values would become missing.
+- XLSX cells keep the types stored in the workbook.
 - Display basic file and dataset metadata.
 - Detect and explain invalid or unsupported inputs.
 - Confirm before replacing an existing active dataset.
@@ -118,6 +122,27 @@ Provide:
 - Numeric descriptive statistics where applicable.
 - Top five categorical values where applicable.
 - Date range and distribution where applicable.
+
+### Stored and Semantic Types
+
+Profiling distinguishes the stored data type (how a column is held) from the likely semantic type inferred from its values:
+
+- A text column whose values are mostly numbers or mostly dates is reported as Likely Numeric or Likely Date, with the recognition percentage.
+- Values that do not match the likely type are counted, explained by reason (for example "not a number", "different date format", or "ambiguous day/month order"), and shown with a short preview. Every mismatching value can be inspected in a paginated list with its row number (counted from 1), its index label when that differs, the original value, and the reason. Missing values are never counted as mismatches.
+- Identifiers and codes are protected from numeric treatment: values with leading zeros (for example `007`) or more than 15 significant digits, unique integer columns named like identifiers, and text columns named like identifiers whose values are mostly codes (for example `ORD-100001`) are reported as Likely Identifier. Uncertain cases keep their previous type.
+- Likely Identifier columns show an identifier summary instead of statistics or a frequency chart: distinct identifiers, uniqueness percentage, identifiers that appear more than once, repeat occurrences, and a preview of the most repeated identifiers. Identifiers may legitimately repeat, and a repeated identifier is not a duplicate row.
+- Columns without a dominant type are reported as Mixed; columns with too few values are not inferred.
+- Statistics for Likely Numeric and Likely Date columns use the recognized values only, and state how many values were included and excluded.
+- An ambiguous day/month order is reported; no date statistics are computed from a guess.
+- Profiling never converts or changes values. For Likely Numeric and Likely Date columns it shows an informational recommendation (for example "Convert to Date") for the Cleaning page. The recommendation states how many values would convert and why the others would not. For dates it separates values in another recognizable format, ambiguous day/month values that need the user's interpretation (never converted automatically), and values that are not dates. For numbers, values that would not convert are never treated as zero or missing.
+
+### Numeric Distributions
+
+- Histograms offer a Full Range view (the default, every value) and a Focused Range view between the 1st and 99th percentiles.
+- The focused view is display-only: it never changes the data or the statistics. It states its boundaries and how many values fall below and above it.
+- The focused view is unavailable, with the reason shown, when it would not be meaningful: fewer than 20 values, all values equal, nearly all values the same, or no values outside the range. Integer columns with few distinct values show every value as its own bar and need no focused view.
+
+Leading zeros are preserved by CSV import (section 4), so such codes reach Profiling intact. Known limitation: in XLSX workbooks, a number cell that only displays leading zeros through its number format holds the plain number, so those zeros are not part of the imported value.
 
 ### User Interface
 
@@ -203,6 +228,8 @@ Rule results must distinguish:
 - Value replacement.
 - Column renaming.
 - Column deletion.
+
+A data-type conversion can be started from a Profiling recommendation, with the column and the conversion preselected.
 
 ### Missing-Value Options
 

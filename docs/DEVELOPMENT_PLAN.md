@@ -126,7 +126,7 @@ Establish a clean, reproducible Python/Streamlit development environment and a m
 
 ### Current Progress
 
-As of November 11, 2026:
+As of November 14, 2026:
 
 - **Phase 1 — Project Foundation:** completed and committed (`feat: complete phase 1 foundation`).
   - Python 3.13 environment, Git repository, and private GitHub repository.
@@ -144,7 +144,11 @@ As of November 11, 2026:
   - Session persistence across reruns and page navigation.
   - Clear handling of invalid, malformed, and unsupported files.
   - Page modules moved from `pages/` to `views/` to avoid Streamlit's legacy multipage routing (ARCHITECTURE.md, section 3).
-- **Next phase:** Phase 3 — Profiling & Quality. Not started.
+  - Data-integrity fix, completed and approved after manual review: CSV values are read as exact text and converted only without loss, so leading zeros (`007`) and long numeric codes are preserved. Only empty cells are missing values; markers such as `N/A` stay text and are reported. CSV column types can be reviewed on the Import page: any column can be kept as text, and a conversion that changes values shows before → after examples directly below the type table and requires explicit acceptance before importing.
+- **Phase 3 — Profiling & Quality:** in progress.
+  - Milestone 1 — Profiling: completed and approved after manual review. Dataset overview, column overview with search and sorting, column details with statistics and charts, stored versus likely semantic types (including identifier detection for codes such as `ORD-100001`), recognition percentages, paginated access to every mismatching value, informational conversion recommendations, a Focused Range histogram view, Original/Cleaned selection, and caching per dataset version.
+  - Milestone 2 — Automatic Quality Checks: next milestone; not started.
+  - Milestone 3 — Custom Quality Rules: pending; not started.
 
 ## 4. Phase 2 — Import: First Vertical Slice
 
@@ -162,6 +166,7 @@ Implement a complete, testable flow from file upload to an active session datase
 - Support configurable header rows.
 - Validate supported file types and file size.
 - Handle malformed files and encoding problems.
+- Preserve values exactly: only empty cells are missing, CSV values are converted only without loss, and users can review CSV column types (added after Phase 2 review).
 
 **2.2 — Dataset Metadata**
 
@@ -230,6 +235,13 @@ Help users understand datasets and identify quality problems before cleaning.
 - Calculate numeric descriptive statistics.
 - Summarize categorical values.
 - Identify suitable date ranges and distributions.
+- Infer semantic types (Likely Numeric, Likely Date, Likely Identifier, Mixed) with recognition percentages and explained mismatches, without converting values.
+- Compute statistics for confidently inferred numeric and date columns from recognized values only, reporting included and excluded counts.
+- Provide informational conversion recommendations for Cleaning, separating values that would not convert by reason (other date format, ambiguous day/month order, not a date or number).
+- Summarize identifier columns by uniqueness and repeats instead of statistics.
+- Provide a display-only Focused Range (P1–P99) histogram view with disclosed out-of-range counts.
+- Make every mismatching value inspectable with correct row references.
+- Cache profiles per dataset identity, source, and version.
 
 **3.2 — Profiling Interface**
 
@@ -339,6 +351,7 @@ Implement:
 - Display applied-step history.
 - Add revert and reset confirmations.
 - Display Original versus Cleaned quality-finding comparisons.
+- Allow a conversion to be started from a Profiling recommendation, with the column and conversion preselected.
 
 **4.6 — Tests**
 

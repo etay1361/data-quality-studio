@@ -79,13 +79,17 @@ data-quality-studio/
 │   ├── quality_page.py
 │   ├── cleaning_page.py
 │   ├── analysis_page.py
-│   └── export_page.py
+│   ├── export_page.py
+│   └── quality_rule_builder.py   (page-specific helper, not a page)
 │
 ├── ui/
 │   ├── __init__.py
 │   ├── sidebar.py
 │   ├── components.py
-│   └── styles.py
+│   ├── styles.py
+│   ├── charts.py
+│   ├── profiling.py
+│   └── quality.py
 │
 ├── core/
 │   ├── __init__.py
@@ -97,12 +101,15 @@ data-quality-studio/
 │   ├── ingestion/
 │   │   ├── __init__.py
 │   │   ├── file_reader.py
+│   │   ├── column_types.py
 │   │   └── schema_detection.py
 │   ├── profiling/
 │   │   ├── __init__.py
+│   │   ├── semantic_types.py
 │   │   └── profiler.py
 │   ├── quality/
 │   │   ├── __init__.py
+│   │   ├── models.py
 │   │   ├── automatic_checks.py
 │   │   └── custom_rules.py
 │   ├── cleaning/
@@ -126,6 +133,7 @@ data-quality-studio/
 │   ├── __init__.py
 │   ├── session_manager.py
 │   ├── dataset_manager.py
+│   ├── quality_manager.py
 │   └── workspace_manager.py
 │
 ├── tests/
@@ -163,7 +171,11 @@ data-quality-studio/
 
 ### Page Modules Directory
 
-Page modules live in `views/`, not `pages/`. Streamlit treats a `pages/` folder next to the main script as a legacy multipage app: a freshly started server can run a page script directly (for example at `/import_page`), bypassing the navigation, sidebar, and session setup in `app.py`. Naming the folder `views/` keeps `st.navigation` in `app.py` as the only routing mechanism.
+Page modules live in `views/`, not `pages/`. `views/` may also contain page-specific helper modules that are not registered as pages (for example `quality_rule_builder.py`). Streamlit treats a `pages/` folder next to the main script as a legacy multipage app: a freshly started server can run a page script directly (for example at `/import_page`), bypassing the navigation, sidebar, and session setup in `app.py`. Naming the folder `views/` keeps `st.navigation` in `app.py` as the only routing mechanism.
+
+### Import Type Inference
+
+`core/ingestion/column_types.py` decides how CSV columns are typed on import. It reuses the number definitions of the Profiling classifier (`core/profiling/semantic_types.py`) rather than a separate set of rules, so Import and Profiling agree on what a number, a leading zero, and a too-long digit string are. Ingestion may import from profiling; profiling imports only `schema_detection` from ingestion, so there is no cycle. The user's type choices are part of the import options and are recorded in the dataset metadata; choosing types creates no dataset version.
 
 ### Sample Data
 
@@ -201,7 +213,7 @@ The presentation layer handles:
 
 `views/` contains page-specific presentation logic.
 
-`ui/` contains reusable presentation components and styling.
+`ui/` contains reusable presentation components and styling. `ui/charts.py` holds the shared Plotly styling; `ui/profiling.py` and `ui/quality.py` hold the presentation pieces of those pages.
 
 Page modules may call pure `core/` functions for read-only previews and calculations, but managed state mutations must go through the appropriate `state/` managers.
 
@@ -551,6 +563,15 @@ Suggested responsibilities:
 - Apply confirmed cleaning transitions.
 - Manage dataset versions.
 - Coordinate cleaning history.
+- Provide read-only access to the selected source (Original or Cleaned) together with its dataset identifier and version (`get_source`), so results can record what they were computed from.
+
+### `quality_manager.py`
+
+- Save, edit, and delete custom quality rule definitions.
+- Run automatic quality checks and custom rules on request, against the selected source.
+- Store the latest results per source, with the dataset identifier, source version, rule revisions, and run time.
+- Report result freshness (current or Outdated) and rule validity.
+- Keep all rules and results under dataset-scoped session keys, so a confirmed dataset replacement clears them.
 
 ### `workspace_manager.py`
 
@@ -560,8 +581,6 @@ Suggested responsibilities:
 - Track artifact dependencies.
 - Update artifact freshness.
 - Coordinate dependency-aware deletion.
-
-The state manager responsible for custom quality rules and quality evaluation results will be decided when Phase 3 is planned.
 
 The exact public APIs should be designed incrementally during implementation.
 
@@ -602,8 +621,8 @@ Guidelines:
 - Prefer vectorized Pandas operations.
 - Avoid unnecessary full-data copies.
 - Copy data defensively where ownership boundaries require it.
-- Avoid recalculating expensive profiles unnecessarily.
-- Keep previews bounded without truncating underlying results.
+- Avoid recalculating expensive profiles unnecessarily. Profiling results are cached per dataset identifier, source, and version under a dataset-scoped session key: each version is profiled once, and replacing the dataset clears the cache.
+- Keep previews bounded without truncating underlying results. For example, the cached profile keeps every value that does not match a column's likely type, and the Profiling page renders that list one page at a time.
 - Evaluate memory implications of saved snapshots.
 - Benchmark representative operations.
 - Document limitations discovered during testing.

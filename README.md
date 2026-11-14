@@ -2,7 +2,7 @@
 
 A Streamlit application for importing, profiling, validating, cleaning, analyzing, visualizing, and exporting tabular data.
 
-**Status:** Phase 2 — Import. Datasets can be imported from CSV and XLSX files or from a synthetic sample. Profiling, quality checks, cleaning, analysis, and export follow in later phases; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
+**Status:** Phase 3 — Profiling & Quality, in progress. Datasets can be imported from CSV and XLSX files or from a synthetic sample, and profiled. Quality checks, cleaning, analysis, and export follow; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
 
 ## Requirements
 
@@ -40,7 +40,7 @@ The **Import** page reads one dataset per session:
 
 1. **Choose a source.** Upload a `.csv` or `.xlsx` file of up to 20 MB, or choose the synthetic sample dataset.
 2. **Configure.** For XLSX, select the worksheet. Select the header row: the row that contains the column names. Rows above it are not imported. Expand **File rows as stored** to see the rows with their numbers.
-3. **Preview.** Check the first 10 data rows, the row and column counts, and the inferred column types.
+3. **Preview.** Check the first 10 data rows, the row and column counts, and the column types. For CSV files, **Column types** lets you keep any column as text or convert a numeric-looking column to numbers; a conversion that changes values (for example removing leading zeros) shows examples and must be accepted before importing.
 4. **Confirm.** Nothing is imported until you confirm. Replacing an active dataset needs an extra confirmation and clears all work based on it.
 
 Reading rules:
@@ -48,8 +48,20 @@ Reading rules:
 - CSV files must be UTF-8 encoded (with or without a byte-order mark) and comma-separated. Other encodings are rejected with an explanation rather than guessed.
 - Malformed quoting, and rows with more values than the header row, are reported as errors. Rows with fewer values are completed with empty cells. Each adjustment is listed under **How the file was read**.
 - Blank rows below the header, and columns with neither a header nor values, are skipped and reported. Empty header cells get generated names (`Column 3`), and duplicate names get a number (`price (2)`).
-- Value types are inferred by pandas. Empty cells and standard markers such as `NA`, `N/A`, and `null` become missing values. Values are not converted otherwise. For example, a code such as `007` is read as the number 7.
+- Only empty cells are missing values. Text such as `NA`, `N/A`, or `null` is kept as text and reported under **How the file was read**.
+- CSV values are read as the exact text in the file. A column becomes numbers only when nothing changes: no leading zeros (`007`), at most 15 significant digits, and no spaces around the numbers. Otherwise it stays text, so codes such as `007`, `02134`, or `4111111111111111` keep their exact form. Columns of `True`/`False` become booleans. Dates are never converted on import.
+- XLSX cells keep the types stored in the workbook. Text cells such as `007` stay exactly as written; a number cell that only displays leading zeros through its number format holds the plain number.
 - Formulas in XLSX files are read as their last calculated values.
+
+## Profiling
+
+The **Profiling** page summarizes the active dataset. It uses the Cleaned dataset by default; switch to Original to profile the data as imported. Results name the dataset and its version (for example "Cleaned · v1"), and each version is profiled once per session.
+
+- **Overview:** rows, columns, missing cells, exact duplicate rows, and the number of columns of each stored and likely type.
+- **Column overview:** every column with its stored type, likely type, recognition percentage, missing values, and distinct values. Search by name; sort by any column.
+- **Column details:** statistics and a chart that fit the column: numeric statistics with a histogram (Full Range, or a Focused Range between the 1st and 99th percentiles that states how many values lie outside it), a date range with the record count per day, month, or year, an identifier summary (uniqueness and repeats), or the five most frequent values.
+
+Likely types are inferred from the values without changing them. A text column is Likely Numeric or Likely Date when at least 90% of its non-missing values are numbers, or dates in one format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, and others). Values that do not match are listed with a reason; the full list is available page by page. Numbers with leading zeros, and code-like text in columns named like identifiers (for example `order_id` holding `ORD-100001`), are treated as identifiers, not measurements. Statistics for inferred columns use the recognized values only and state how many were excluded. Profiling recommends conversions for the Cleaning page but never converts anything itself.
 
 ## Sample dataset
 

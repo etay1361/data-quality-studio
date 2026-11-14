@@ -282,9 +282,22 @@ Empty states should explain:
 
 Use a clear upload area, file configuration controls, and a preview section.
 
+- CSV column types are reviewed in a compact editable table (Column, Read as, Import as) inside an expander, opened automatically when a column was kept as text to protect its values. Full explanations of why columns stay text are available from a "Why these columns stay Text" popover above the table, closed by default (a popover rather than a nested expander, which Streamlit does not support).
+- A type choice that changes values is shown as a warning callout directly below the type table, naming the column and giving before → after examples. The acceptance checkbox sits in the confirmation step, and the import button stays disabled until the user accepts the change.
+
 ### Profiling
 
 Use a KPI summary followed by searchable column details and visual summaries.
+
+- Show the stored type and the likely type as separate badges; the likely type uses the info color only when it was inferred from the values.
+- State the recognition percentage and explain mismatching values with reasons and examples.
+- Label statistics computed from recognized values with the number of values included and excluded.
+- Present conversion recommendations as informational callouts, never as buttons, until Cleaning implements the conversion.
+- Profiling charts show one series in palette slot 1 and are accompanied by a table with the same data.
+- Axis titles are specific, and charts, hover text, and tables use the same terms. Numeric distributions plot the column name against Frequency. Category charts plot Count against the column name. Date distributions plot the time unit (Date, Month, or Year) against Record Count. "Rows" is not used as a generic axis title.
+- The histogram range control (Full Range / Focused Range) is a horizontal radio next to the chart. When the focused view is unavailable, the control is disabled and the reason is shown. A caption always states the range shown and how many values fall outside it.
+- Identifier columns use KPI cards and a small table of the most repeated identifiers, not a frequency chart.
+- Long lists, such as all values that do not match a likely type, show a five-row preview with the full list paginated in an expander.
 
 ### Quality
 
