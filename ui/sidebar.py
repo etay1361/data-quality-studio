@@ -6,7 +6,7 @@ from ui.components import inline_code
 from ui.styles import STATUS_BADGE_COLORS
 
 APP_NAME = "Data Quality & Analysis Studio"
-BUILD_LABEL = "Development build · Phase 2 Import"
+BUILD_LABEL = "Development build · Phase 3 Profiling"
 
 
 def render_sidebar(*, has_active_dataset: bool, dataset_name: str | None = None) -> None:

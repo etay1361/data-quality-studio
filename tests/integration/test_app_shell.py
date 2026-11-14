@@ -8,9 +8,9 @@ from streamlit.testing.v1 import AppTest
 from state import session_manager
 
 # Pages that are still placeholders: (page script, title, planned phase) per
-# DEVELOPMENT_PLAN.md. Import is implemented in Phase 2 (tests/integration/test_import_page.py).
+# DEVELOPMENT_PLAN.md. Import (Phase 2) and Profiling (Phase 3, Milestone 1) are
+# implemented; see test_import_page.py and test_profiling_page.py.
 PLACEHOLDER_PAGES = [
-    ("views/profiling_page.py", "Profiling", 3),
     ("views/quality_page.py", "Quality", 3),
     ("views/cleaning_page.py", "Cleaning", 4),
     ("views/analysis_page.py", "Analysis", 5),
@@ -109,7 +109,7 @@ def test_import_page_does_not_require_a_dataset(make_app: Callable[[], AppTest])
 
 def test_status_reflects_an_imported_dataset(make_app: Callable[[], AppTest]) -> None:
     app = import_sample(make_app())
-    app.switch_page("views/profiling_page.py").run()
+    app.switch_page("views/quality_page.py").run()
     assert not app.exception
     assert "Dataset loaded" in sidebar_markdown(app)
     assert "No dataset loaded" not in sidebar_markdown(app)

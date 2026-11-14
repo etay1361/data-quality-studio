@@ -8,13 +8,18 @@ Never interpolate them into Markdown directly; wrap them with ``inline_code`` (w
 Streamlit renders literally) or show them in a dataframe, which renders plain text.
 """
 
+import math
 import re
 from collections.abc import Sequence
 
 import pandas as pd
 import streamlit as st
 
+from core.common.data_types import DatasetSource
 from ui.styles import STATUS_BADGE_COLORS
+
+# Cleaned is listed first because it is the default (PRODUCT_SPEC.md, sections 5 and 6).
+SOURCE_OPTIONS = (DatasetSource.CLEANED, DatasetSource.ORIGINAL)
 
 _BACKTICK_RUN = re.compile(r"`+")
 
@@ -42,6 +47,15 @@ def format_file_size(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):,.1f} MB"
 
 
+def format_number(value: float | int | None) -> str:
+    """Format a statistic for display: thousands separators, at most four decimals."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return "–"
+    if isinstance(value, int) or float(value).is_integer():
+        return f"{int(value):,}"
+    return f"{value:,.4f}".rstrip("0").rstrip(".")
+
+
 def display_frame(data: pd.DataFrame) -> pd.DataFrame:
     """Return a copy of ``data`` that Streamlit can display without type errors.
 
@@ -61,6 +75,23 @@ def page_header(title: str, description: str) -> None:
     """Render a page title with a short supporting description."""
     st.title(title)
     st.caption(description)
+
+
+def dataset_source_selector(*, key: str) -> DatasetSource:
+    """Choose Cleaned (the default) or Original for read-only analysis."""
+    return st.radio(
+        "Dataset",
+        options=SOURCE_OPTIONS,
+        format_func=lambda source: source.label,
+        key=key,
+        horizontal=True,
+        help="Cleaned is the current working dataset. Original is the data as imported.",
+    )
+
+
+def source_caption(label: str, row_count: int, column_count: int) -> None:
+    """Identify the dataset and version that the results below were computed from."""
+    st.caption(f"Showing **{label}** · {row_count:,} rows × {column_count:,} columns")
 
 
 def not_yet_available(feature: str, phase: int, explanation: str) -> None:
