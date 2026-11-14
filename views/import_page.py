@@ -1,12 +1,16 @@
 """Import page (PRODUCT_SPEC.md, section 4; DESIGN_SYSTEM.md, section 12).
 
-Workflow: choose a source -> configure (worksheet, header row) -> preview -> confirm.
+Workflow: choose a source -> configure (worksheet, header row) -> preview (including
+CSV column types) -> confirm.
 
 Nothing is imported until the user confirms. The confirmation is bound to the exact
-configuration of the preview on screen: if the source, worksheet, or header row has
-changed by the time the click is processed, nothing is imported and the user is asked
-to review the updated preview. Reading uses pure ``core`` functions; the only managed
-state change, the import itself, goes through ``state.dataset_manager``.
+configuration of the preview on screen: if the source, worksheet, header row, or
+column types have changed by the time the click is processed, nothing is imported and
+the user is asked to review the updated preview. Column type choices that change
+values (for example removing leading zeros) need an explicit acknowledgement.
+
+Reading uses pure ``core`` functions; the only managed state change, the import
+itself, goes through ``state.dataset_manager``.
 
 Page-local UI state (the read cache and one-time messages) lives under ``import.``
 session keys and is not managed dataset state.
@@ -22,17 +26,19 @@ from typing import Any, Final
 import pandas as pd
 import streamlit as st
 
-from core.common.data_types import FileType
+from core.common.data_types import ColumnTypePlan, FileType, ImportType
 from core.common.exceptions import FileReadError, ReplacementNotConfirmedError, StudioError
 from core.ingestion.file_reader import (
     MAX_FILE_SIZE_MB,
     LoadedSource,
     ParsedDataset,
+    RawTable,
     SourceFile,
-    build_dataset,
     list_worksheets,
     load_source,
     preview_raw_rows,
+    read_table,
+    type_table,
     validate_source,
 )
 from state import dataset_manager
@@ -60,6 +66,10 @@ SOURCE_KEY: Final = "import.source"
 UPLOAD_GENERATION_KEY: Final = "import.upload_generation"
 CACHE_KEY: Final = "import.cache"
 FLASH_KEY: Final = "import.flash"
+
+TYPE_CHOICES: Final = (ImportType.TEXT.value, ImportType.NUMBER.value, ImportType.BOOLEAN.value)
+IMPORT_AS: Final = "Import as"
+WHY_KEPT_AS_TEXT: Final = "Why these columns stay Text"
 
 SETTINGS_CHANGED_MESSAGE: Final = (
     "The import settings changed before the import was confirmed, so nothing was "
@@ -103,13 +113,23 @@ def render() -> None:
     loaded, header_row = configured
 
     st.subheader("3. Preview")
-    token = _config_token(selection.source_id, loaded.sheet_name, header_row)
+    table_key = (selection.source_id, loaded.sheet_name, header_row)
     try:
         with st.spinner("Reading data rows…"):
-            parsed = _cached("parsed", token, lambda: build_dataset(loaded, header_row=header_row))
+            table = _cached("table", table_key, lambda: read_table(loaded, header_row=header_row))
+            automatic = _cached("automatic", table_key, lambda: type_table(table))
     except StudioError as error:
         _show_error(error)
         return
+
+    choices = _render_column_types(table, automatic.column_types)
+    token = _config_token(selection.source_id, loaded.sheet_name, header_row, choices)
+    try:
+        parsed = _cached("parsed", token, lambda: type_table(table, choices))
+    except StudioError as error:
+        _show_error(error)
+        return
+    _render_value_changes(parsed)  # directly below the Column types editor
     _render_preview(parsed)
 
     st.subheader("4. Confirm import")
@@ -282,6 +302,110 @@ def _render_raw_rows(loaded: LoadedSource, rows: list[list[str]], header_row: in
         st.dataframe(styled)
 
 
+# --- Step 3: column types ------------------------------------------------------------
+
+
+def _render_column_types(
+    table: RawTable, plans: tuple[ColumnTypePlan, ...]
+) -> dict[str, ImportType]:
+    """Let the user keep CSV columns as text or choose a conversion; return the choices."""
+    if table.file_type is not FileType.CSV:
+        with st.expander("Column types"):
+            st.markdown(
+                "XLSX cells keep the types stored in the workbook. Text cells such as "
+                f"{components.inline_code('007')} are kept exactly as text."
+            )
+            st.caption(
+                "A number cell that only displays leading zeros through its number format "
+                "holds the plain number, so those zeros are not part of the value."
+            )
+        return {}
+
+    reviewable = [plan for plan in plans if plan.options]
+    kept_codes = [plan for plan in reviewable if plan.note]
+    title = f"Column types ({len(reviewable):,} can be changed)"
+    with st.expander(title, expanded=bool(kept_codes)):
+        st.markdown(
+            "CSV files have no types, so every value is read as the exact text in the file. "
+            "A column becomes Number or Boolean only when that changes no value. Columns "
+            "with leading zeros, more than 15 digits, or spaces around numbers stay Text."
+        )
+        st.caption(
+            "Dates are not converted here, and columns that contain values that are not "
+            "numbers stay Text; both can be converted in Cleaning, where every affected "
+            "value can be handled explicitly."
+        )
+        if not reviewable:
+            st.caption("No column can be read differently: every column is kept as text.")
+            return {}
+        if kept_codes:
+            # Full explanations, closed by default. A popover is used because Streamlit
+            # does not allow an expander inside an expander.
+            with st.popover(WHY_KEPT_AS_TEXT, icon=":material/help:"):
+                st.markdown(kept_as_text_markdown(kept_codes))
+        st.data_editor(
+            _type_frame(reviewable),
+            key=_types_key(table),
+            hide_index=True,
+            num_rows="fixed",
+            disabled=["Column", "Read as"],
+            column_config={
+                IMPORT_AS: st.column_config.SelectboxColumn(
+                    options=list(TYPE_CHOICES),
+                    required=True,
+                    help="Text keeps every value exactly as in the file.",
+                ),
+            },
+        )
+    return _type_choices(table, reviewable)
+
+
+def kept_as_text_markdown(plans: list[ColumnTypePlan]) -> str:
+    """One wrapped list item per column kept as text, with its full explanation."""
+    return "\n".join(f"- {components.inline_code(plan.name)}: {plan.note}" for plan in plans)
+
+
+def _type_frame(reviewable: list[ColumnTypePlan]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Column": [plan.name for plan in reviewable],
+            "Read as": [plan.automatic.value for plan in reviewable],
+            IMPORT_AS: [plan.automatic.value for plan in reviewable],
+        }
+    )
+
+
+def _type_choices(table: RawTable, reviewable: list[ColumnTypePlan]) -> dict[str, ImportType]:
+    """The user's type choices, read from the editor state (also used in the callback)."""
+    edits = st.session_state.get(_types_key(table), {}).get("edited_rows", {})
+    choices: dict[str, ImportType] = {}
+    for row, changes in edits.items():
+        value = changes.get(IMPORT_AS)
+        index = int(row)
+        if value and 0 <= index < len(reviewable):
+            plan = reviewable[index]
+            if value != plan.automatic.value:
+                choices[plan.name] = ImportType(value)
+    return choices
+
+
+def _render_value_changes(parsed: ParsedDataset) -> None:
+    for plan in parsed.column_types:
+        if plan.loss is None:
+            continue
+        examples = ", ".join(
+            f"{components.inline_code(before)} → {components.inline_code(after)}"
+            for before, after in plan.loss_examples
+        )
+        st.warning(
+            f"**{components.inline_code(plan.name)} will be imported as {plan.chosen.value}, "
+            f"which changes values.** {plan.loss} For example: {examples}. The Original "
+            "dataset will hold the converted values. Choose Text to keep the values exactly "
+            "as in the file, or accept the change under Confirm import.",
+            icon=":material/warning:",
+        )
+
+
 # --- Step 3: preview -----------------------------------------------------------------
 
 
@@ -328,8 +452,9 @@ def _render_preview(parsed: ParsedDataset) -> None:
             hide_index=True,
         )
         st.caption(
-            "Types are inferred while reading. Values are not converted; "
-            "type conversion is a Cleaning operation."
+            "These are the types the dataset will have. CSV columns are converted only "
+            "when no value changes, or as chosen under Column types; other conversions "
+            "are Cleaning operations."
         )
 
 
@@ -348,6 +473,14 @@ def _render_confirmation(
     )
 
     confirmed = True
+    changes = [plan for plan in parsed.column_types if plan.loss is not None]
+    if changes:
+        names = ", ".join(components.inline_code(plan.name) for plan in changes)
+        confirmed = st.checkbox(
+            f"Import with the value changes described above ({names})",
+            key=_changes_key(token),
+            help="Required because the chosen column types change some values.",
+        )
     if active is not None:
         st.warning(
             f"Importing replaces the active dataset {components.inline_code(active.source_name)}. "
@@ -355,7 +488,7 @@ def _render_confirmation(
             "This cannot be undone.",
             icon=":material/warning:",
         )
-        confirmed = st.checkbox("Replace the active dataset", key=confirm_key)
+        confirmed = st.checkbox("Replace the active dataset", key=confirm_key) and confirmed
 
     st.button(
         "Import dataset" if active is None else "Replace and import",
@@ -390,6 +523,14 @@ def _confirm_import(
     active = dataset_manager.get_metadata(st.session_state)
     if (active.dataset_id if active is not None else None) != expected_active_id:
         _flash("error", SETTINGS_CHANGED_MESSAGE)
+        return
+    changes = any(plan.loss is not None for plan in parsed.column_types)
+    if changes and not st.session_state.get(_changes_key(token), False):
+        _flash(
+            "error",
+            "The chosen column types change some values, and the changes were not "
+            "accepted. Nothing was imported.",
+        )
         return
 
     try:
@@ -480,8 +621,27 @@ def _header_key(source_id: str, sheet_name: str | None) -> str:
     return f"import.header_row.{digest}"
 
 
-def _config_token(source_id: str, sheet_name: str | None, header_row: int) -> str:
-    return repr((source_id, sheet_name, int(header_row)))
+def _types_key(table: RawTable) -> str:
+    """One type editor per file, worksheet, and header row: the columns differ."""
+    digest = hashlib.sha256(
+        repr(
+            (table.source_name, table.file_size_bytes, table.sheet_name, table.header_row)
+        ).encode()
+    ).hexdigest()[:16]
+    return f"import.column_types.{digest}"
+
+
+def _changes_key(token: str) -> str:
+    return "import.accept_changes." + hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _config_token(
+    source_id: str,
+    sheet_name: str | None,
+    header_row: int,
+    choices: dict[str, ImportType] | None = None,
+) -> str:
+    return repr((source_id, sheet_name, int(header_row), tuple(sorted((choices or {}).items()))))
 
 
 def _current_token() -> str | None:
@@ -494,9 +654,20 @@ def _current_token() -> str | None:
             return None
         source_id = f"upload:{uploaded.file_id}"
     sheet_name = st.session_state.get(_sheet_key(source_id))
-    return _config_token(
-        source_id, sheet_name, st.session_state.get(_header_key(source_id, sheet_name), 1)
-    )
+    header_row = st.session_state.get(_header_key(source_id, sheet_name), 1)
+    choices: dict[str, ImportType] = {}
+    cache = st.session_state.get(CACHE_KEY, {})
+    table_entry, automatic_entry = cache.get("table"), cache.get("automatic")
+    if (
+        table_entry is not None
+        and table_entry[0] == (source_id, sheet_name, header_row)
+        and isinstance(table_entry[1], RawTable)
+        and isinstance(automatic_entry[1], ParsedDataset)
+        and table_entry[1].file_type is FileType.CSV
+    ):
+        reviewable = [plan for plan in automatic_entry[1].column_types if plan.options]
+        choices = _type_choices(table_entry[1], reviewable)
+    return _config_token(source_id, sheet_name, header_row, choices)
 
 
 def _reset_cache_for(source_id: str) -> None:

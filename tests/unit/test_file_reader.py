@@ -130,9 +130,11 @@ def test_windows_line_endings_quotes_and_embedded_newlines() -> None:
     assert parsed.data["comment"].tolist() == ['He said "hi"', "line one\r\nline two", "plain"]
 
 
-def test_empty_cells_and_standard_missing_markers_are_missing_values() -> None:
+def test_only_empty_cells_are_missing_and_markers_stay_text() -> None:
     parsed = read_csv("name,score\nAna,NA\nBen,\nCy,null\nDee,7\n")
-    assert parsed.data["score"].isna().tolist() == [True, True, True, False]
+    assert parsed.data["score"].isna().tolist() == [False, True, False, False]
+    assert parsed.data["score"].tolist()[::2] == ["NA", "null"]  # not silently missing
+    assert any("kept as text, not treated as missing" in notice for notice in parsed.notices)
 
 
 # --- Malformed CSV -------------------------------------------------------------------

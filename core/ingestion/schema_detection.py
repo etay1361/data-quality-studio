@@ -1,7 +1,8 @@
 """Column type inspection for imported datasets (DEVELOPMENT_PLAN.md, task 2.2).
 
-This reports the types pandas inferred while reading the file. It does not convert
-values; type conversion is a Cleaning operation (Phase 4).
+This reports the types the imported columns have: for CSV, the lossless types chosen
+by ``core.ingestion.column_types``; for XLSX, the types stored in the workbook. It does
+not convert values; type conversion is a Cleaning operation (Phase 4).
 """
 
 import pandas as pd

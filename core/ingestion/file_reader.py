@@ -1,14 +1,17 @@
 """CSV and XLSX reading (PRODUCT_SPEC.md, section 4; DEVELOPMENT_PLAN.md, task 2.1).
 
-Reading happens in two stages so the import page can change the header row without
-re-reading the whole file:
+Reading happens in stages so the import page can change the header row and column
+types without re-reading the whole file:
 
 1. ``load_source`` validates the file and reads it once: CSV text is decoded, and an
    XLSX worksheet is read into a grid of cell values.
-2. ``build_dataset`` applies the selected header row and returns a ``ParsedDataset``.
+2. ``read_table`` applies the selected header row and returns a ``RawTable``.
+3. ``type_table`` applies column types (``core.ingestion.column_types``) and returns a
+   ``ParsedDataset``.
 
-``read_dataset`` runs both stages. ``preview_raw_rows`` shows rows as they appear in
-the file so the user can choose the header row.
+``build_dataset`` runs stages 2 and 3; ``read_dataset`` runs all three.
+``preview_raw_rows`` shows rows as they appear in the file so the user can choose
+the header row.
 
 Reading rules:
 
@@ -21,15 +24,20 @@ Reading rules:
   a header nor any value. Both are reported in ``ParsedDataset.notices``.
 - Empty header cells receive generated names ("Column 3"); duplicate names are made
   unique ("price (2)"). Both are reported in the notices.
-- Value types are inferred by pandas. Empty cells and pandas' standard missing-value
-  markers (for example ``NA``, ``N/A``, ``null``) are read as missing values.
+- Only empty cells are missing values. Text such as ``N/A`` or ``null`` is kept as
+  text, in CSV and XLSX alike, and reported in the notices.
+- CSV cells are read as the exact text in the file. A column is converted to numbers
+  or booleans only when that loses nothing (no leading zeros, at most 15 significant
+  digits, no surrounding spaces); see ``core.ingestion.column_types``. The user may
+  keep any column as text or, with a stated loss, convert a numeric-looking column.
+- XLSX cells keep the types stored in the workbook (numbers, text, dates).
 """
 
 import csv
 import io
 import math
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from pathlib import PurePath
@@ -39,8 +47,15 @@ from typing import Final
 import openpyxl
 import pandas as pd
 
-from core.common.data_types import ColumnSchema, FileType, ImportOptions
+from core.common.data_types import (
+    ColumnSchema,
+    ColumnTypePlan,
+    FileType,
+    ImportOptions,
+    ImportType,
+)
 from core.common.exceptions import FileReadError, ImportOptionsError, InvalidFileError
+from core.ingestion.column_types import apply_column_types, missing_marker_cells
 from core.ingestion.schema_detection import describe_columns
 
 MAX_FILE_SIZE_MB: Final = 20
@@ -88,8 +103,30 @@ class LoadedSource:
 
 
 @dataclass(frozen=True, eq=False)
+class RawTable:
+    """A file with its header row applied, before column types are applied.
+
+    For CSV, ``data`` holds the exact cell text with ``None`` for empty cells; for XLSX
+    it holds the cell values with the types stored in the workbook.
+    """
+
+    data: pd.DataFrame = field(repr=False)
+    source_name: str
+    file_type: FileType
+    file_size_bytes: int
+    header_row: int
+    sheet_name: str | None
+    encoding: str | None
+    notices: tuple[str, ...]
+
+
+@dataclass(frozen=True, eq=False)
 class ParsedDataset:
-    """The result of reading a file with specific import options. Not yet imported."""
+    """The result of reading a file with specific import options. Not yet imported.
+
+    ``column_types`` describes how each CSV column was typed and which other types
+    the user may choose; it is empty for XLSX files.
+    """
 
     data: pd.DataFrame = field(repr=False)
     source_name: str
@@ -99,6 +136,7 @@ class ParsedDataset:
     encoding: str | None
     columns: tuple[ColumnSchema, ...]
     notices: tuple[str, ...]
+    column_types: tuple[ColumnTypePlan, ...] = ()
 
     @property
     def row_count(self) -> int:
@@ -210,8 +248,14 @@ def _read_worksheet(content: bytes, sheet_name: str) -> pd.DataFrame:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
+            # Only empty cells are missing: text such as "N/A" stays text.
             grid = pd.read_excel(
-                io.BytesIO(content), sheet_name=sheet_name, header=None, engine="openpyxl"
+                io.BytesIO(content),
+                sheet_name=sheet_name,
+                header=None,
+                engine="openpyxl",
+                keep_default_na=False,
+                na_values=[""],
             )
     except Exception as error:  # see list_worksheets
         raise FileReadError(_XLSX_UNREADABLE) from error
@@ -239,8 +283,18 @@ def preview_raw_rows(loaded: LoadedSource, limit: int = RAW_PREVIEW_ROW_LIMIT) -
 # --- Stage 2: build ------------------------------------------------------------------
 
 
-def build_dataset(loaded: LoadedSource, *, header_row: int) -> ParsedDataset:
-    """Apply the header row to a loaded file and return the parsed dataset."""
+def build_dataset(
+    loaded: LoadedSource,
+    *,
+    header_row: int,
+    column_types: Mapping[str, ImportType] | None = None,
+) -> ParsedDataset:
+    """Apply the header row and column types to a loaded file."""
+    return type_table(read_table(loaded, header_row=header_row), column_types)
+
+
+def read_table(loaded: LoadedSource, *, header_row: int) -> RawTable:
+    """Apply the header row to a loaded file; column types are applied by ``type_table``."""
     if isinstance(header_row, bool) or not isinstance(header_row, int) or header_row < 1:
         raise ImportOptionsError("The header row must be a whole number of 1 or more.")
     if loaded.file_type is FileType.CSV:
@@ -265,22 +319,67 @@ def build_dataset(loaded: LoadedSource, *, header_row: int) -> ParsedDataset:
             f"{_count(len(dropped), 'column')} with no header and no values "
             f"({_positions(dropped)}) {'was' if len(dropped) == 1 else 'were'} left out."
         )
-    return ParsedDataset(
+    markers, example = missing_marker_cells(data)
+    if markers:
+        notices.append(
+            f"{_count(markers, 'cell')} {'contains' if markers == 1 else 'contain'} text "
+            f'often used for missing values, for example "{example}". '
+            f"{'It was' if markers == 1 else 'They were'} kept as text, not treated as "
+            "missing. Profiling reports such values; Cleaning can replace them."
+        )
+    return RawTable(
         data=data,
         source_name=loaded.source_name,
         file_type=loaded.file_type,
         file_size_bytes=loaded.file_size_bytes,
-        options=ImportOptions(header_row=header_row, sheet_name=loaded.sheet_name),
+        header_row=header_row,
+        sheet_name=loaded.sheet_name,
         encoding=loaded.encoding,
-        columns=describe_columns(data),
         notices=tuple(notices),
     )
 
 
+def type_table(
+    table: RawTable, column_types: Mapping[str, ImportType] | None = None
+) -> ParsedDataset:
+    """Apply column types to a table and return the dataset ready for import.
+
+    CSV columns get conservative automatic types, replaced by ``column_types`` where
+    the user chose otherwise. XLSX cells keep their workbook types, so ``column_types``
+    must be empty for XLSX.
+    """
+    plans: tuple[ColumnTypePlan, ...] = ()
+    if table.file_type is FileType.CSV:
+        data, plans = apply_column_types(table.data, column_types)
+    else:
+        if column_types:
+            raise ImportOptionsError(
+                "Column types can be changed only for CSV files. XLSX cells keep the "
+                "types stored in the workbook."
+            )
+        data = table.data
+    overrides = tuple(sorted((plan.name, plan.chosen) for plan in plans if plan.overridden))
+    return ParsedDataset(
+        data=data,
+        source_name=table.source_name,
+        file_type=table.file_type,
+        file_size_bytes=table.file_size_bytes,
+        options=ImportOptions(
+            header_row=table.header_row, sheet_name=table.sheet_name, column_types=overrides
+        ),
+        encoding=table.encoding,
+        columns=describe_columns(data),
+        notices=table.notices,
+        column_types=plans,
+    )
+
+
 def read_dataset(source: SourceFile, options: ImportOptions) -> ParsedDataset:
-    """Validate, read, and parse a file in one step."""
+    """Validate, read, and parse a file in one step, with the options' column types."""
     loaded = load_source(source, sheet_name=options.sheet_name)
-    return build_dataset(loaded, header_row=options.header_row)
+    return build_dataset(
+        loaded, header_row=options.header_row, column_types=dict(options.column_types)
+    )
 
 
 def _build_csv(text: str, header_row: int) -> tuple[pd.DataFrame, list[str], list[str]]:
@@ -306,8 +405,9 @@ def _build_csv(text: str, header_row: int) -> tuple[pd.DataFrame, list[str], lis
         data_records.append(record)
     _check_has_data(len(data_records), header_row)
 
-    # The csv module has already split the records; pandas re-reads them only to
-    # infer value types, using the same rules as pandas.read_csv.
+    # The csv module has already split the records; pandas re-reads them as exact
+    # text (no type inference, no stripping). Only empty cells, and cells missing from
+    # short rows, are missing values. Types are applied later, without loss.
     buffer = io.StringIO()
     csv.writer(buffer, lineterminator="\n").writerows(data_records)
     buffer.seek(0)
@@ -316,6 +416,9 @@ def _build_csv(text: str, header_row: int) -> tuple[pd.DataFrame, list[str], lis
         header=None,
         names=range(width),
         index_col=False,
+        dtype=object,
+        keep_default_na=False,
+        na_values=[""],
         skip_blank_lines=False,
         low_memory=False,
     )
