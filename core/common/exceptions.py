@@ -32,3 +32,11 @@ class NoActiveDatasetError(StudioError):
 
 class ReplacementNotConfirmedError(StudioError):
     """An import would replace the active dataset without the user's confirmation."""
+
+
+class QualityConfigError(StudioError):
+    """The quality check settings cannot be used, for example an unknown key column."""
+
+
+class OutdatedResultsError(StudioError):
+    """Review actions were requested on results that no longer describe the data."""

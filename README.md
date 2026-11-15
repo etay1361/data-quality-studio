@@ -2,7 +2,7 @@
 
 A Streamlit application for importing, profiling, validating, cleaning, analyzing, visualizing, and exporting tabular data.
 
-**Status:** Phase 3 — Profiling & Quality, in progress. Datasets can be imported from CSV and XLSX files or from a synthetic sample, and profiled. Quality checks, cleaning, analysis, and export follow; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
+**Status:** Phase 3 — Profiling & Quality, in progress. Datasets can be imported from CSV and XLSX files or from a synthetic sample, profiled, and checked for quality issues. Custom quality rules, cleaning, analysis, and export follow; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
 
 ## Requirements
 
@@ -62,6 +62,15 @@ The **Profiling** page summarizes the active dataset. It uses the Cleaned datase
 - **Column details:** statistics and a chart that fit the column: numeric statistics with a histogram (Full Range, or a Focused Range between the 1st and 99th percentiles that states how many values lie outside it), a date range with the record count per day, month, or year, an identifier summary (uniqueness and repeats), or the five most frequent values.
 
 Likely types are inferred from the values without changing them. A text column is Likely Numeric or Likely Date when at least 90% of its non-missing values are numbers, or dates in one format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, and others). Values that do not match are listed with a reason; the full list is available page by page. Numbers with leading zeros, and code-like text in columns named like identifiers (for example `order_id` holding `ORD-100001`), are treated as identifiers, not measurements. Statistics for inferred columns use the recognized values only and state how many were excluded. Profiling recommends conversions for the Cleaning page but never converts anything itself.
+
+## Quality
+
+The **Quality** page runs six automatic checks when you click **Run Quality Checks**: Missing Values, Duplicate Rows, Mixed Types, Inconsistent Text, Outliers, and Empty Columns. All six are selected by default; Cleaned is checked unless you switch to Original. Quality only reads the data.
+
+- **Quality Score (0–100):** each check scores `100 × (1 − affected ÷ relevant)` in its own unit (cells, rows, values, or columns), and the score is the average of the checks that completed and apply. The page shows which checks it covers and how each was calculated. Review statuses never change it.
+- **Findings** are Issues (definite problems) or Review findings (may be fine, such as statistical outliers or possible misspellings). The Issue Explorer lists every finding with search, filters, and 25 findings per page; each can be inspected with its affected rows.
+- **Review:** mark findings Reviewed or Ignored, one at a time or in confirmed bulk actions. A status stays on later runs only while the finding and the data behind it are unchanged.
+- **Outdated:** when the checked data changes, earlier results are marked Outdated; run the checks again for current results.
 
 ## Sample dataset
 

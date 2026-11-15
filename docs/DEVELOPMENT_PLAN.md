@@ -147,7 +147,7 @@ As of November 14, 2026:
   - Data-integrity fix, completed and approved after manual review: CSV values are read as exact text and converted only without loss, so leading zeros (`007`) and long numeric codes are preserved. Only empty cells are missing values; markers such as `N/A` stay text and are reported. CSV column types can be reviewed on the Import page: any column can be kept as text, and a conversion that changes values shows before → after examples directly below the type table and requires explicit acceptance before importing.
 - **Phase 3 — Profiling & Quality:** in progress.
   - Milestone 1 — Profiling: completed and approved after manual review. Dataset overview, column overview with search and sorting, column details with statistics and charts, stored versus likely semantic types (including identifier detection for codes such as `ORD-100001`), recognition percentages, paginated access to every mismatching value, informational conversion recommendations, a Focused Range histogram view, Original/Cleaned selection, and caching per dataset version.
-  - Milestone 2 — Automatic Quality Checks: next milestone; not started.
+  - Milestone 2 — Automatic Quality Checks: implemented and awaiting manual QA and approval. Six checks, the Quality Score, the run engine with failure isolation, results per source and version with Outdated detection, the Quality page (overview, check results, Issue Explorer), and review statuses with content-based identity.
   - Milestone 3 — Custom Quality Rules: pending; not started.
 
 ## 4. Phase 2 — Import: First Vertical Slice
@@ -262,6 +262,9 @@ Implement:
 5. IQR outliers.
 6. Completely empty columns.
 
+- Run the selected checks only on request, isolate failures, and report outcomes (Passed, Findings Detected, Not Applicable, Failed) with skipped columns and limitations.
+- Separate finding severity (Issue, Review) from review status (Open, Reviewed, Ignored); keep statuses only for findings identified by content with unchanged evidence.
+
 **3.4 — Custom Quality Rules**
 
 - Define typed rule specifications.
@@ -273,11 +276,12 @@ Implement:
 
 **3.5 — Quality Interface**
 
-- Present automatic findings clearly.
+- Present automatic findings clearly in three levels: Quality Overview, Check Results, and an Issue Explorer with search, filters, and pagination over all findings.
 - Distinguish findings from affected rows and cells.
+- Support single and confirmed bulk review actions that never change the data or the score; disable them for Outdated results.
 - Build custom-rule configuration controls.
 - Display rule results and failure details.
-- Avoid unsupported quality scores.
+- Show the transparent Quality Score defined in PRODUCT_SPEC.md, section 6, with its per-check breakdown and coverage.
 - Evaluate the current Cleaned dataset by default, with an explicit switch to Original.
 - Tie results to the source dataset and version used, and mark results from older versions Outdated.
 

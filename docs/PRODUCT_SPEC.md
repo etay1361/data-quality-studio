@@ -172,13 +172,115 @@ Implement six automatic checks:
 5. Numeric outliers using the interquartile range (IQR) method.
 6. Completely empty columns.
 
+Checks run only when the user clicks **Run Quality Checks**; all six are selected by
+default and can be deselected. Quality only reads the data: it never changes Original
+or Cleaned, and it does not convert values.
+
+Check details:
+
+- **Missing Values:** actual missing cells are Issues. Text that often means "missing"
+  (`N/A`, `NULL`, `unknown`, and the other markers Import reports) and blank text are
+  Review findings; they keep their text and are not counted as missing.
+- **Duplicate Rows:** rows identical in every column (missing values compare equal), as
+  groups with the first occurrence and its repeats. Optionally, the user chooses key
+  columns (suggested: likely identifiers); rows that repeat a key value are Review
+  findings, and repeats fully explained by identical rows are not reported twice.
+- **Mixed Types:** uses the Profiling type inference. Values that are not numbers in a
+  Likely Numeric column, or not dates in a Likely Date column, are Issues. Valid dates
+  in another format and dates with an ambiguous day/month order are Review findings, and
+  so are columns without a dominant type. Identifiers and plain text columns are not
+  type-checked; storing a column as text does not exempt it.
+- **Inconsistent Text:** the same value written with different case or spacing, or with
+  surrounding or repeated spaces, is an Issue, with the most frequent spelling as the
+  suggested standard. Possible misspellings found by conservative, bounded fuzzy
+  matching are Review findings; skipped comparisons are disclosed.
+- **Outliers:** values outside `Q1 − 1.5 × IQR` and `Q3 + 1.5 × IQR` in suitable numeric
+  columns (not identifiers, at least 20 values, IQR above 0) are Review findings.
+- **Empty Columns:** columns without any value are Issues.
+
+Each check ends as Passed, Findings Detected, Not Applicable (with the reason), or
+Failed. A failed check never shows as Passed, is excluded from the score, and does not
+stop the other checks. Skipped columns and limitations are listed with reasons.
+
 ### Reporting Requirements
 
 - Display individual findings.
 - Distinguish the number of findings from affected rows and cells.
 - Explain the meaning of each issue.
-- Avoid unsupported overall quality scores.
+- Summarize results with the Quality Score defined below; no other overall score is shown.
 - Do not silently discard or hide problematic data.
+
+### Results and Review
+
+The Quality page shows three levels:
+
+1. **Quality Overview:** Quality Score with its coverage, Checks Run, Issues Found
+   (findings: issues and findings to review), and Affected Rows (distinct rows named by a
+   finding), with the number of affected columns (distinct dataset columns named by any
+   finding, each counted once; exact duplicate rows concern whole rows and add no
+   column), plus how the score is calculated.
+2. **Check Results:** each check's outcome, findings, issues and findings to review,
+   affected rows and cells, score, and its checked and skipped columns.
+3. **Issue Explorer:** every finding, with search and filters by check, severity, column,
+   and review status applied to all findings before pagination (25 per page). A finding
+   can be inspected: explanation, evidence (Affected Rows, Affected Cells, and Total
+   Dataset Rows, with 1-based row numbers), suggested handling (text only), and the
+   affected rows with every column.
+
+Severity (Issue or Review) is separate from the user's review status (Open, Reviewed,
+Ignored). Findings can be marked Reviewed, Ignored, or reopened one at a time, or as a
+selection or all filtered findings after confirmation. A selection can span pages and
+lasts until it is cleared, confirmed, or the results change (new run, other source,
+dataset replacement, or Outdated); findings hidden by a filter change are deselected,
+and a pending confirmation is cancelled when the filters or the selection change, so an
+action never reaches a finding that is not listed. Review statuses never change the
+data or the score. A status is kept for a later run only when the same finding is
+identified by its content and the data behind it is unchanged; otherwise the finding
+is Open again and marked as changed since review. Original and Cleaned have separate
+results and statuses. Results of an older version are marked Outdated: they stay
+visible, but cannot be reviewed and show no row details.
+
+### Quality Score
+
+The Quality Overview shows a transparent Quality Score from 0 to 100. It summarizes
+detected irregularities; it does not certify that the data is correct for a purpose.
+
+For each check that was selected, completed, applies to the dataset, and has something
+to measure:
+
+`check score = 100 × (1 − affected units / relevant units)`
+
+The Quality Score is the arithmetic mean of these check scores. All checks weigh the
+same, and finding severity does not weight the score.
+
+| Check | Unit | Relevant units | Affected units |
+|---|---|---|---|
+| Missing Values | cell | cells in columns that are not completely empty | missing cells in those columns |
+| Duplicate Rows | row | all rows | rows that repeat an earlier identical row (the first occurrence is kept) |
+| Mixed Types | cell | non-missing cells in columns with an established inferred type (Likely Numeric, or Likely Date with one format), excluding suspected missing markers and blank text | cells that do not match that type or format, each counted once |
+| Inconsistent Text | cell | non-missing text cells in the text columns checked, excluding suspected missing markers and blank text | cells with case or spacing variants, or surrounding or repeated spaces, each counted once |
+| Outliers | value | finite numeric values in columns where the IQR method applies | values outside the IQR bounds |
+| Empty Columns | column | all columns | columns with no non-missing values |
+
+Rules:
+
+- Checks that were not selected, failed, are Not Applicable, or have nothing to measure
+  are excluded, and the score states its coverage (for example "Based on 5 of 6
+  checks"). When no check can be scored, no score is shown.
+- Completely empty columns count only in Empty Columns, not in Missing Values or any
+  other check.
+- Suspected missing markers (such as `N/A`, `NULL`, `unknown`) and blank text are Review
+  findings of Missing Values; they lower no score and are excluded from Mixed Types and
+  Inconsistent Text.
+- Fuzzy spelling suggestions and optional key duplicates are reported but not scored.
+- Outliers are scored as statistical irregularity, although their findings are Review
+  findings: an outlier is not necessarily an error.
+- Marking findings Reviewed or Ignored never changes the score.
+- Scores are calculated exactly and shown with one decimal, rounded half up. When a
+  score below 100 is shown as 100.0 because of rounding, this is stated.
+
+Interpretation limits: checks weigh the same although they count different units, and
+scores are comparable only between runs that score the same checks.
 
 ### Custom Quality Rules
 

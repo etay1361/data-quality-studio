@@ -303,6 +303,13 @@ Use a KPI summary followed by searchable column details and visual summaries.
 
 Organize automatic findings and custom rules into clearly differentiated sections.
 
+- Checks run only from an explicit primary button; the check selection sits in an expander above it, open until the first run.
+- Three levels in order: Quality Overview (four KPI cards with a coverage caption and a "How the score is calculated" expander), Check Results (one table row per check), and the Issue Explorer.
+- Severity uses a text label with an icon, never colour alone: Issue in the warning colour, Review in the info colour. Failed checks use an error callout; partial coverage and Outdated results use warning callouts.
+- The Issue Explorer places search and filters above a 25-row table with a pinned Select column, tall enough to show the whole page without inner scrolling. Text columns are sized to their content within caps, so column names are shown whole and a page fits a desktop window; narrow screens scroll the table sideways inside its frame, never the page. A caption below states how many findings are selected (and how many on other pages), next to "Select all on this page" and "Clear selection". Review actions apply to the selection or to all filtered findings and are confirmed in an inline callout that states exactly how many findings change.
+- Finding details show title, explanation, an **Evidence** table (Affected Rows, Affected Cells, Total Dataset Rows: never two values with the same label), **Suggested handling** under its own heading as an informational callout (never a button), single review buttons, a divider, and **Affected rows** with every column.
+- Finding titles, explanations, and values come from user data and are rendered literally.
+
 ### Cleaning
 
 Use a guided Configure → Validate → Preview → Confirm & Apply workflow, with visible applied-step history.

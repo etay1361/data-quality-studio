@@ -119,7 +119,7 @@ def profile_column(series: pd.Series, *, position: int = 1) -> ColumnProfile:
         dates=dates,
         top_values=top_values,
         identifier=identifier,
-        value_classes=(_value_classes(series) if inference.stored_kind is ColumnKind.MIXED else ()),
+        value_classes=(value_classes(series) if inference.stored_kind is ColumnKind.MIXED else ()),
         recommendation=_recommendation(str(series.name), inference),
         mismatches=mismatches,
     )
@@ -316,7 +316,7 @@ def _ranked(counts: pd.Series, limit: int, total: int) -> tuple[ValueCount, ...]
     )
 
 
-def _value_classes(series: pd.Series) -> tuple[ValueCount, ...]:
+def value_classes(series: pd.Series) -> tuple[ValueCount, ...]:
     """How many values of each kind a mixed column holds, most frequent first."""
     kinds = Counter(_value_kind(value) for value in series.dropna())
     total = sum(kinds.values())

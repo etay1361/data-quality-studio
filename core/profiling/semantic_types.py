@@ -540,6 +540,12 @@ def _as_timestamp(value: object) -> pd.Timestamp:
 # --- Identifier signals --------------------------------------------------------------
 
 
+def identifier_name_hint(name: object) -> str | None:
+    """The identifier word in a column name, for example "id" for "customer_id", or None."""
+    hints = sorted(_name_tokens(name) & IDENTIFIER_NAME_HINTS)
+    return hints[0] if hints else None
+
+
 def _name_tokens(name: object) -> set[str]:
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(name))
     return {token for token in re.split(r"[^a-z0-9]+", spaced.lower()) if token}

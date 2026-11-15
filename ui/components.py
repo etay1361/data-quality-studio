@@ -38,6 +38,20 @@ def inline_code(text: str) -> str:
     return f"{fence} {flat} {fence}"
 
 
+_MARKDOWN_PUNCTUATION = re.compile(r"([\\`*_{}\[\]()#+\-.!|<>$~:\"'&=^%@,;?/])")
+
+
+def literal(text: object) -> str:
+    """Return Markdown that displays ``text`` as plain text inside normal prose.
+
+    Every ASCII punctuation character is backslash-escaped (CommonMark), so links,
+    emphasis, HTML, LaTeX, emoji shortcodes, and Streamlit directives such as
+    ``:red[...]`` or ``:material/icon:`` are not interpreted. Line breaks become spaces.
+    """
+    flat = " ".join(str(text).splitlines())
+    return _MARKDOWN_PUNCTUATION.sub(r"\\\1", flat)
+
+
 def format_file_size(size_bytes: int) -> str:
     """Format a byte count for display, using 1 KB = 1,024 bytes."""
     if size_bytes < 1024:

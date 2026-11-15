@@ -96,6 +96,7 @@ data-quality-studio/
 │   ├── common/
 │   │   ├── __init__.py
 │   │   ├── data_types.py
+│   │   ├── quality_types.py
 │   │   ├── validation.py
 │   │   └── exceptions.py
 │   ├── ingestion/
@@ -109,8 +110,16 @@ data-quality-studio/
 │   │   └── profiler.py
 │   ├── quality/
 │   │   ├── __init__.py
-│   │   ├── models.py
-│   │   ├── automatic_checks.py
+│   │   ├── automatic_checks.py   (public interface of the six checks)
+│   │   ├── completeness.py       (Missing Values, Empty Columns)
+│   │   ├── duplicates.py
+│   │   ├── mixed_types.py
+│   │   ├── text_consistency.py
+│   │   ├── text_matching.py
+│   │   ├── outliers.py
+│   │   ├── scoring.py
+│   │   ├── identity.py
+│   │   ├── runner.py
 │   │   └── custom_rules.py
 │   ├── cleaning/
 │   │   ├── __init__.py
@@ -172,6 +181,10 @@ data-quality-studio/
 ### Page Modules Directory
 
 Page modules live in `views/`, not `pages/`. `views/` may also contain page-specific helper modules that are not registered as pages (for example `quality_rule_builder.py`). Streamlit treats a `pages/` folder next to the main script as a legacy multipage app: a freshly started server can run a page script directly (for example at `/import_page`), bypassing the navigation, sidebar, and session setup in `app.py`. Naming the folder `views/` keeps `st.navigation` in `app.py` as the only routing mechanism.
+
+### Quality Checks
+
+The shared quality contracts (findings, check results, runs, scores) are in `core/common/quality_types.py`, because `ui/` may import only `core/common`. `core/quality/` holds the pure checks, the score, finding identity, and the runner; it reuses the Profiling classifier and Import's missing-value markers without changing them. `state/quality_manager.py` stores runs and review statuses; `ui/quality.py` and `views/quality_page.py` present them.
 
 ### Import Type Inference
 
@@ -569,9 +582,10 @@ Suggested responsibilities:
 
 - Save, edit, and delete custom quality rule definitions.
 - Run automatic quality checks and custom rules on request, against the selected source.
-- Store the latest results per source, with the dataset identifier, source version, rule revisions, and run time.
+- Store the latest results per source, with the dataset identifier, source version, rule revisions, and run time, plus short summaries of earlier runs in the session.
 - Report result freshness (current or Outdated) and rule validity.
-- Keep all rules and results under dataset-scoped session keys, so a confirmed dataset replacement clears them.
+- Store review statuses (Reviewed, Ignored) per source by finding identity with the evidence they were set against, apply them to later runs only when both match, and refuse review changes on Outdated results.
+- Keep all rules, results, and review statuses under dataset-scoped session keys, so a confirmed dataset replacement clears them.
 
 ### `workspace_manager.py`
 
