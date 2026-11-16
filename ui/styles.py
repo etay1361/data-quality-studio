@@ -34,6 +34,19 @@ SEMANTIC_COLORS: Final = MappingProxyType(
     }
 )
 
+# Subtle cell tints derived from the semantic colours: the same RGB at low opacity, so
+# light text stays readable on the dark surface. Used for table highlights that are
+# always paired with a text marker (never colour alone).
+HIGHLIGHT_ALPHA: Final = 0.16
+HIGHLIGHT_BACKGROUNDS: Final = MappingProxyType(
+    {
+        name: "rgba({}, {}, {}, {})".format(
+            *(int(value[index : index + 2], 16) for index in (1, 3, 5)), HIGHLIGHT_ALPHA
+        )
+        for name, value in SEMANTIC_COLORS.items()
+    }
+)
+
 # Categorical chart palette in fixed slot order (DESIGN_SYSTEM.md, section 9).
 CHART_PALETTE: Final = (
     "#3987E5",

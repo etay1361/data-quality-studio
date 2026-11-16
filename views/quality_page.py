@@ -23,6 +23,7 @@ from core.common.quality_types import Freshness, QualityRun, ReviewStatus
 from state import dataset_manager, quality_manager, session_manager
 from ui import components
 from ui import quality as quality_ui
+from views import quality_rules
 
 TITLE: Final = "Quality"
 ICON: Final = ":material/fact_check:"
@@ -81,8 +82,15 @@ def render() -> None:
             "Checks**; checks run only when you ask.",
             icon=":material/info:",
         )
-        return
+    else:
+        _render_automatic_results(run, source, selected)
 
+    # Custom rules are a separate workflow, available with or without automatic results.
+    st.divider()
+    quality_rules.render(source)
+
+
+def _render_automatic_results(run: QualityRun, source: DatasetSource, selected) -> None:
     freshness = quality_manager.freshness(st.session_state, run)
     st.subheader("Quality Overview")
     quality_ui.run_header(run, freshness, selected.label)

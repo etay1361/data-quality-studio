@@ -14,18 +14,36 @@ history, and review statuses.
   identity and the evidence match; otherwise the finding shows as Open and is marked as
   changed since review. Ambiguous findings never keep or accept a status.
 - Nothing here changes Original or Cleaned, and review statuses never change the score.
+
+Custom quality rules (PRODUCT_SPEC.md, section 6) are managed in their own section below
+and never touch automatic runs, the score, findings, or review statuses:
+
+- Rule definitions are shared by Original and Cleaned and kept in creation order. They
+  survive cleaning version changes; only a dataset replacement clears them. A rule keeps
+  its ID for life; editing its definition increases its revision. Enabling or disabling
+  is management only and changes neither the revision nor any result.
+- Rules run only when asked: one rule explicitly (even a disabled one), or all enabled
+  rules. Results are kept per source, as the latest result of each rule, together with
+  the run time, which is stored beside the deterministic engine result.
+- A result is Outdated when the source's dataset or version has changed since the run,
+  or the rule was edited since. Validity is always judged on the selected source's
+  current data, and a rule is never redirected to another column.
 """
 
+import uuid
 from collections.abc import Iterable, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any, Final
 
-from core.common.data_types import DatasetSource
+from core.common.data_types import ColumnKind, DatasetSource
 from core.common.exceptions import (
     NoActiveDatasetError,
     OutdatedResultsError,
     QualityConfigError,
+    RuleDefinitionError,
+    RuleNotFoundError,
 )
 from core.common.quality_types import (
     Freshness,
@@ -35,7 +53,11 @@ from core.common.quality_types import (
     ReviewStatus,
     SourceIdentity,
 )
+from core.common.rule_types import QualityRule, RuleParams, RuleResult, RuleType, RuleValidity
+from core.ingestion.schema_detection import detect_column_kind
+from core.quality import custom_rules
 from core.quality.duplicates import suggest_key_columns
+from core.quality.rule_validation import column_compatibility
 from core.quality.runner import run_quality_checks
 from state import dataset_manager, session_manager
 
@@ -43,6 +65,10 @@ RUNS_KEY: Final = session_manager.dataset_scoped_key("quality.runs")
 REVIEWS_KEY: Final = session_manager.dataset_scoped_key("quality.reviews")
 HISTORY_KEY: Final = session_manager.dataset_scoped_key("quality.history")
 SUGGESTIONS_KEY: Final = session_manager.dataset_scoped_key("quality.key_suggestions")
+RULES_KEY: Final = session_manager.dataset_scoped_key("quality.rules")
+RULE_RUNS_KEY: Final = session_manager.dataset_scoped_key("quality.rule_runs")
+RULE_COLUMNS_KEY: Final = session_manager.dataset_scoped_key("quality.rule_columns")
+RULE_VALIDITY_KEY: Final = session_manager.dataset_scoped_key("quality.rule_validity")
 HISTORY_LIMIT: Final = 10
 
 Store = MutableMapping[str, Any]
@@ -179,9 +205,238 @@ def key_column_suggestions(store: Store, source: DatasetSource) -> tuple[KeyColu
     return entry[1]
 
 
+# --- Custom rules --------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RuleRun:
+    """The latest evaluation of a rule on a source: the engine result and when it ran.
+
+    ``result`` is deterministic and records the rule revision and the source, dataset,
+    and version evaluated; ``run_at`` is kept beside it, never inside it.
+    """
+
+    result: RuleResult
+    run_at: datetime
+
+
+class RuleOutdatedReason(StrEnum):
+    DATA_CHANGED = "The data has changed since this rule was run."
+    RULE_CHANGED = "The rule was edited since it was run."
+
+
+@dataclass(frozen=True)
+class RuleFreshness:
+    freshness: Freshness
+    reason: RuleOutdatedReason | None = None
+
+
+def list_rules(store: Store) -> tuple[QualityRule, ...]:
+    """Saved rules in creation order."""
+    return store.get(RULES_KEY, ())
+
+
+def get_rule(store: Store, rule_id: str) -> QualityRule:
+    """The saved rule with this ID; ``RuleNotFoundError`` if there is none."""
+    for rule in list_rules(store):
+        if rule.rule_id == rule_id:
+            return rule
+    raise RuleNotFoundError("This rule no longer exists. It may have been deleted.")
+
+
+def create_rule(
+    store: Store,
+    rule_type: RuleType,
+    column: str,
+    params: RuleParams,
+    *,
+    name: str | None = None,
+    enabled: bool = True,
+) -> QualityRule:
+    """Save a new rule (revision 1) at the end of the list, without running it.
+
+    Raises ``RuleDefinitionError`` for unusable settings or a name already in use, and
+    ``NoActiveDatasetError`` without an active dataset; nothing is saved then.
+    """
+    if dataset_manager.get_metadata(store) is None:
+        raise NoActiveDatasetError("No dataset is active. Import a dataset first.")
+    rule = QualityRule(
+        uuid.uuid4().hex, 1, rule_type, column, params, enabled=enabled, name=_clean_name(name)
+    )
+    _check_definition(store, rule)
+    store[RULES_KEY] = (*list_rules(store), rule)
+    return rule
+
+
+def update_rule(
+    store: Store,
+    rule_id: str,
+    rule_type: RuleType,
+    column: str,
+    params: RuleParams,
+    *,
+    name: str | None = None,
+) -> QualityRule:
+    """Replace a rule's definition, keeping its ID, position, and enabled setting.
+
+    The revision increases only when the definition changes, which makes results of the
+    earlier revision Outdated. Nothing is run. Raises like ``create_rule``.
+    """
+    current = get_rule(store, rule_id)
+    edited = QualityRule(
+        rule_id,
+        current.revision,
+        rule_type,
+        column,
+        params,
+        enabled=current.enabled,
+        name=_clean_name(name),
+    )
+    if edited == current:
+        return current
+    edited = replace(edited, revision=current.revision + 1)
+    _check_definition(store, edited)
+    _replace_rule(store, edited)
+    return edited
+
+
+def set_rule_enabled(store: Store, rule_id: str, enabled: bool) -> QualityRule:
+    """Enable or disable a rule. Its revision and results stay as they are."""
+    rule = get_rule(store, rule_id)
+    if rule.enabled is not bool(enabled):
+        rule = replace(rule, enabled=bool(enabled))
+        _replace_rule(store, rule)
+    return rule
+
+
+def delete_rule(store: Store, rule_id: str) -> None:
+    """Delete a rule and its results on both sources."""
+    get_rule(store, rule_id)
+    store[RULES_KEY] = tuple(rule for rule in list_rules(store) if rule.rule_id != rule_id)
+    for runs in store.get(RULE_RUNS_KEY, {}).values():
+        runs.pop(rule_id, None)
+
+
+@dataclass(frozen=True)
+class RuleColumns:
+    """Columns of a source version for the rule builder: stored kinds and, per rule type,
+    the columns a rule of that type may target."""
+
+    identity: SourceIdentity
+    kinds: dict[str, ColumnKind]
+    compatible: dict[RuleType, tuple[str, ...]]
+
+
+def rule_columns(store: Store, source: DatasetSource) -> RuleColumns:
+    """Column information for the source's current version, computed once per version."""
+    selected = dataset_manager.get_source(store, source)
+    identity = SourceIdentity(selected.dataset_id, selected.source, selected.version)
+    cache = store.setdefault(RULE_COLUMNS_KEY, {})
+    cached = cache.get(selected.source)
+    if cached is None or cached.identity != identity:
+        data = selected.data
+        kinds = {
+            str(name): detect_column_kind(data.iloc[:, position])
+            for position, name in enumerate(data.columns)
+        }
+        cached = cache[selected.source] = RuleColumns(identity, kinds, column_compatibility(data))
+    return cached
+
+
+def rule_validity(store: Store, rule: QualityRule, source: DatasetSource) -> RuleValidity:
+    """Whether the rule can be evaluated on the selected source's current data.
+
+    Cached per rule revision and source version, so showing the rule list does not
+    re-infer column types on every page rerun.
+    """
+    selected = dataset_manager.get_source(store, source)
+    key = (
+        rule.rule_id,
+        rule.revision,
+        SourceIdentity(selected.dataset_id, selected.source, selected.version),
+    )
+    cache = store.setdefault(RULE_VALIDITY_KEY, {})
+    if key not in cache:
+        cache[key] = custom_rules.rule_validity(rule, selected.data)
+    return cache[key]
+
+
+def run_rule(store: Store, rule_id: str, source: DatasetSource) -> RuleRun:
+    """Run one rule on the source's current version, even when it is disabled."""
+    return _run(store, (get_rule(store, rule_id),), source)[0]
+
+
+def run_enabled_rules(store: Store, source: DatasetSource) -> tuple[RuleRun, ...]:
+    """Run every enabled rule on the source's current version, in list order.
+
+    Disabled rules are skipped and keep their earlier results, if any.
+    """
+    return _run(store, tuple(rule for rule in list_rules(store) if rule.enabled), source)
+
+
+def get_rule_run(store: Store, rule_id: str, source: DatasetSource) -> RuleRun | None:
+    """The latest result of the rule on the source, or None if it has not run there."""
+    return store.get(RULE_RUNS_KEY, {}).get(DatasetSource(source), {}).get(rule_id)
+
+
+def rule_freshness(store: Store, run: RuleRun) -> RuleFreshness:
+    """Current only while the source's data and the rule's revision are unchanged."""
+    try:
+        current = current_identity(store, run.result.identity.source)
+    except NoActiveDatasetError:
+        return RuleFreshness(Freshness.OUTDATED, RuleOutdatedReason.DATA_CHANGED)
+    if current != run.result.identity:
+        return RuleFreshness(Freshness.OUTDATED, RuleOutdatedReason.DATA_CHANGED)
+    try:
+        revision = get_rule(store, run.result.rule_id).revision
+    except RuleNotFoundError:
+        revision = None
+    if revision != run.result.revision:
+        return RuleFreshness(Freshness.OUTDATED, RuleOutdatedReason.RULE_CHANGED)
+    return RuleFreshness(Freshness.CURRENT)
+
+
+def _run(
+    store: Store, rules: tuple[QualityRule, ...], source: DatasetSource
+) -> tuple[RuleRun, ...]:
+    selected = dataset_manager.get_source(store, source)
+    identity = SourceIdentity(selected.dataset_id, selected.source, selected.version)
+    results = custom_rules.evaluate_rules(rules, selected.data, identity, enabled_only=False)
+    run_at = datetime.now(UTC)
+    runs = tuple(RuleRun(result, run_at) for result in results)
+    stored = store.setdefault(RULE_RUNS_KEY, {}).setdefault(selected.source, {})
+    for run in runs:
+        stored[run.result.rule_id] = run
+    return runs
+
+
+def _check_definition(store: Store, rule: QualityRule) -> None:
+    custom_rules.validate_rule(rule)
+    label = rule.label.casefold()
+    for other in list_rules(store):
+        if other.rule_id != rule.rule_id and other.label.casefold() == label:
+            raise RuleDefinitionError(
+                (f'A rule named "{other.label}" already exists. Choose a different name.',)
+            )
+
+
+def _replace_rule(store: Store, rule: QualityRule) -> None:
+    store[RULES_KEY] = tuple(
+        rule if existing.rule_id == rule.rule_id else existing for existing in list_rules(store)
+    )
+
+
+def _clean_name(name: str | None) -> str | None:
+    return (name or "").strip() or None
+
+
 __all__ = [
     "QualityConfigError",
     "ReviewRecord",
+    "RuleColumns",
+    "RuleFreshness",
+    "RuleOutdatedReason",
+    "RuleRun",
     "ReviewState",
     "RunSummary",
     "current_identity",
@@ -192,4 +447,16 @@ __all__ = [
     "review_states",
     "run_checks",
     "set_review_status",
+    "create_rule",
+    "delete_rule",
+    "get_rule",
+    "get_rule_run",
+    "list_rules",
+    "rule_columns",
+    "rule_freshness",
+    "rule_validity",
+    "run_enabled_rules",
+    "run_rule",
+    "set_rule_enabled",
+    "update_rule",
 ]

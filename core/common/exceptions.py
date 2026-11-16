@@ -40,3 +40,15 @@ class QualityConfigError(StudioError):
 
 class OutdatedResultsError(StudioError):
     """Review actions were requested on results that no longer describe the data."""
+
+
+class RuleDefinitionError(StudioError):
+    """A custom quality rule's settings cannot be used; ``problems`` lists every reason."""
+
+    def __init__(self, problems: tuple[str, ...]) -> None:
+        super().__init__(" ".join(problems))
+        self.problems = problems
+
+
+class RuleNotFoundError(StudioError):
+    """A custom quality rule was requested that does not exist (for example, deleted)."""

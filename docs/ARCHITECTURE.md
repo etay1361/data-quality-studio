@@ -80,7 +80,8 @@ data-quality-studio/
 │   ├── cleaning_page.py
 │   ├── analysis_page.py
 │   ├── export_page.py
-│   └── quality_rule_builder.py   (page-specific helper, not a page)
+│   ├── quality_rule_builder.py   (page-specific helper, not a page)
+│   └── quality_rules.py          (Custom Rules section; helper, not a page)
 │
 ├── ui/
 │   ├── __init__.py
@@ -89,7 +90,8 @@ data-quality-studio/
 │   ├── styles.py
 │   ├── charts.py
 │   ├── profiling.py
-│   └── quality.py
+│   ├── quality.py
+│   └── quality_rules.py
 │
 ├── core/
 │   ├── __init__.py
@@ -97,6 +99,7 @@ data-quality-studio/
 │   │   ├── __init__.py
 │   │   ├── data_types.py
 │   │   ├── quality_types.py
+│   │   ├── rule_types.py         (custom rule contracts)
 │   │   ├── validation.py
 │   │   └── exceptions.py
 │   ├── ingestion/
@@ -120,7 +123,10 @@ data-quality-studio/
 │   │   ├── scoring.py
 │   │   ├── identity.py
 │   │   ├── runner.py
-│   │   └── custom_rules.py
+│   │   ├── custom_rules.py       (public interface of custom rules)
+│   │   ├── rule_validation.py    (settings, column lookup, compatibility)
+│   │   ├── rule_evaluators.py    (the six rule types)
+│   │   └── rule_inputs.py        (reading typed settings by column type)
 │   ├── cleaning/
 │   │   ├── __init__.py
 │   │   ├── operations.py
@@ -185,6 +191,8 @@ Page modules live in `views/`, not `pages/`. `views/` may also contain page-spec
 ### Quality Checks
 
 The shared quality contracts (findings, check results, runs, scores) are in `core/common/quality_types.py`, because `ui/` may import only `core/common`. `core/quality/` holds the pure checks, the score, finding identity, and the runner; it reuses the Profiling classifier and Import's missing-value markers without changing them. `state/quality_manager.py` stores runs and review statuses; `ui/quality.py` and `views/quality_page.py` present them.
+
+Custom rules follow the same layering. Their contracts are in `core/common/rule_types.py`; `core/quality/custom_rules.py` validates and evaluates rules as pure functions, using the Profiling classifier for compatibility, so rules, Profiling, and the automatic checks agree on what a number or a date is. Engine results are deterministic and carry the rule revision and the evaluated source version; the run time is stored beside them by `state/quality_manager.py`. The Custom Rules section (`views/quality_rules.py`, `views/quality_rule_builder.py`, `ui/quality_rules.py`) is separate from the automatic checks and never changes their runs, score, or review statuses.
 
 ### Import Type Inference
 
@@ -586,6 +594,7 @@ Suggested responsibilities:
 - Report result freshness (current or Outdated) and rule validity.
 - Store review statuses (Reviewed, Ignored) per source by finding identity with the evidence they were set against, apply them to later runs only when both match, and refuse review changes on Outdated results.
 - Keep all rules, results, and review statuses under dataset-scoped session keys, so a confirmed dataset replacement clears them.
+- Custom rules: keep definitions in creation order with a stable ID and a revision that increases with each edit; refuse duplicate names; run one rule (enabled or not) or all enabled rules; keep the latest result per rule and source with its run time; report Outdated when the source version or the rule revision changed. Column information for the rule builder and rule validity are cached per source version, so page reruns do not re-infer column types.
 
 ### `workspace_manager.py`
 

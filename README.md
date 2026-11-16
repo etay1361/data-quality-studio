@@ -2,7 +2,7 @@
 
 A Streamlit application for importing, profiling, validating, cleaning, analyzing, visualizing, and exporting tabular data.
 
-**Status:** Phase 3 — Profiling & Quality, in progress. Datasets can be imported from CSV and XLSX files or from a synthetic sample, profiled, and checked for quality issues. Custom quality rules, cleaning, analysis, and export follow; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
+**Status:** Phase 3 — Profiling & Quality, in progress. Datasets can be imported from CSV and XLSX files or from a synthetic sample, profiled, and checked for quality issues with automatic checks and custom rules. Cleaning, analysis, and export follow; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
 
 ## Requirements
 
@@ -71,6 +71,7 @@ The **Quality** page runs six automatic checks when you click **Run Quality Chec
 - **Findings** are Issues (definite problems) or Review findings (may be fine, such as statistical outliers or possible misspellings). The Issue Explorer lists every finding with search, filters, and 25 findings per page; each can be inspected with its affected rows.
 - **Review:** mark findings Reviewed or Ignored, one at a time or in confirmed bulk actions. A status stays on later runs only while the finding and the data behind it are unchanged.
 - **Outdated:** when the checked data changes, earlier results are marked Outdated; run the checks again for current results.
+- **Custom rules:** define your own expectations for single columns: Required, Unique, Range, Allowed Values, Date, and Text. Rules run only when you ask (one rule, or all enabled rules), on Original or Cleaned, and report Checked, Passed, Failed, and Not Evaluated values with the failing rows. A rule whose column is missing or unsuitable is marked Invalid with the reason and is never moved to another column; results are marked Outdated after the data or the rule changes. Custom rules never change the Quality Score.
 
 ## Sample dataset
 

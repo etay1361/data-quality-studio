@@ -389,7 +389,7 @@ def test_running_checks_renders_the_issue_explorer_with_selection(open_quality) 
     """Regression: the page path from Run to a selectable Issue Explorer (no TypeError)."""
     app = run_checks(open_quality())
     assert not app.exception
-    assert [header.value for header in app.subheader][-1] == "Issue Explorer"
+    assert [header.value for header in app.subheader][-2:] == ["Issue Explorer", "Custom Rules"]
     shown = explorer(app)
     assert list(shown.columns)[0] == "Select"
     assert len(shown) == 25 and not shown["Select"].any()

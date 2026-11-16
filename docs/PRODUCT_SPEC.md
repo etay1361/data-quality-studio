@@ -304,12 +304,48 @@ Rule results must distinguish:
 - Failed.
 - Not Evaluated.
 
+Each rule checks one column, named exactly; a rule is never applied to another column.
+
+| Rule | Settings | A value fails when |
+|---|---|---|
+| Required | none | it is missing. Blank text and markers such as `N/A` are values (the automatic checks report them). |
+| Unique | none | another row holds the same value. Every occurrence fails, including the first. Text compares exactly. |
+| Range | minimum, maximum, or both; inclusive | it is not a number, or lies outside the bounds. |
+| Allowed Values | a list of values; for text columns, optionally ignore case and surrounding spaces | it is not in the list. Comparison is type-aware: the text `1` never matches the number 1. Entries are read according to the column's type, so codes such as `007` stay text. |
+| Date | a date format, or detection from the column (used only when unambiguous); optional earliest and latest dates, inclusive by calendar day | it is not a valid date in that format (a date in another supported format is reported as such), or lies outside the dates. |
+| Text | at least one of: minimum and maximum length, contains, starts with, ends with (literal text, optionally ignoring case; no patterns) | it is not text, or does not meet every condition. Lengths count every character. |
+
+Compatibility follows what values mean, as Profiling infers it: Range needs a number column or a text column that is Likely Numeric; Date needs a date column or a text or mixed column; Text needs a text or mixed column; Required, Unique, and Allowed Values accept any column. A column without any value is compatible with every rule. The rule builder offers only compatible columns and shows only the settings of the selected rule type; it warns before saving when a rule would be Invalid on the selected dataset.
+
+Managing and running rules:
+
+- Rules have unique names (case and surrounding spaces ignored); a rule without a name is called by its type and column, for example "Unique · order_id". Two rules of the same type on the same column are allowed when their names differ.
+- Editing a rule increases its revision. Rules can be enabled or disabled; deleting a rule needs confirmation and removes its results on both datasets.
+- Creating, editing, or enabling a rule never runs it. Rules run only on request: one rule, or all enabled rules. A disabled rule can be run on its own as an explicit one-off run; it stays disabled.
+- Rules run on the dataset selected on the Quality page. Results are kept separately for Original and Cleaned (the latest result of each rule), with the run time, the dataset version, and the rule revision.
+
+Results:
+
+- Checked values were tested: Checked = Passed + Failed. Not Evaluated values were not tested: missing values (for every rule except Required), or every value when the rule could not be evaluated.
+- A rule's result is Passed (values were checked and none failed), Failed (at least one checked value failed), or Not Evaluated, with the reason: the rule is Invalid, the evaluation failed unexpectedly, or there was nothing to check. A rule with nothing to check is never Passed.
+- Failed values are counted by reason, and failing rows can be inspected with every column, 25 per page.
+- Custom rules never change the Quality Score, automatic findings, or review statuses.
+
+Known limitations:
+
+- Range rules apply only to number columns and to text columns in which at least 90% of the values are numbers (with at least five values), as Profiling defines Likely Numeric. Other columns need correcting first; the Invalid reason states the share of numbers found.
+- Only the date formats Profiling recognizes are supported (no two-digit years or month names). The rule builder's date pickers cover 1900–2200.
+- In a mixed column, Allowed Values entries are compared as text, so cells holding numbers or dates never match; the rule builder explains this before saving.
+- Only the latest result of each rule per dataset is kept.
+
 ### Rule Validity
 
 - Saved custom rule definitions remain available after cleaning changes.
 - Replacing the active dataset clears its custom rules and quality results, as part of the dependent session work cleared on replacement.
 - A rule that references a missing, renamed, deleted, or incompatible column is marked Invalid, and its results are reported as Not Evaluated until the user corrects it.
 - Rules must never be silently redirected to different columns.
+- A Date rule without an explicit format is Invalid when the column's day/month order is ambiguous; the user chooses the format.
+- Validity is judged on the dataset selected on the Quality page, so a rule can be valid on Original and Invalid on Cleaned. Every Invalid rule shows the reason.
 
 ### Result Freshness
 
@@ -317,6 +353,7 @@ Rule results must distinguish:
 - Results from an older version must not be presented as current.
 - Historical results may be preserved where appropriate, clearly marked Outdated.
 - Re-running checks produces results for the current version of the selected dataset.
+- A custom rule's result is also Outdated when the rule was edited after it ran. Outdated rule results keep their counts and say what changed; their failing rows are not shown.
 
 ## 7. Cleaning
 

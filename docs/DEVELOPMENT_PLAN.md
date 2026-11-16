@@ -126,7 +126,7 @@ Establish a clean, reproducible Python/Streamlit development environment and a m
 
 ### Current Progress
 
-As of November 14, 2026:
+As of November 15, 2026:
 
 - **Phase 1 — Project Foundation:** completed and committed (`feat: complete phase 1 foundation`).
   - Python 3.13 environment, Git repository, and private GitHub repository.
@@ -147,8 +147,9 @@ As of November 14, 2026:
   - Data-integrity fix, completed and approved after manual review: CSV values are read as exact text and converted only without loss, so leading zeros (`007`) and long numeric codes are preserved. Only empty cells are missing values; markers such as `N/A` stay text and are reported. CSV column types can be reviewed on the Import page: any column can be kept as text, and a conversion that changes values shows before → after examples directly below the type table and requires explicit acceptance before importing.
 - **Phase 3 — Profiling & Quality:** in progress.
   - Milestone 1 — Profiling: completed and approved after manual review. Dataset overview, column overview with search and sorting, column details with statistics and charts, stored versus likely semantic types (including identifier detection for codes such as `ORD-100001`), recognition percentages, paginated access to every mismatching value, informational conversion recommendations, a Focused Range histogram view, Original/Cleaned selection, and caching per dataset version.
-  - Milestone 2 — Automatic Quality Checks: implemented and awaiting manual QA and approval. Six checks, the Quality Score, the run engine with failure isolation, results per source and version with Outdated detection, the Quality page (overview, check results, Issue Explorer), and review statuses with content-based identity.
-  - Milestone 3 — Custom Quality Rules: pending; not started.
+  - Milestone 2 — Automatic Quality Checks: completed, approved after manual QA, and committed (`feat: complete quality analysis and issue review workflow`). Six checks, the Quality Score, the run engine with failure isolation, results per source and version with Outdated detection, the Quality page (overview, check results, Issue Explorer with persistent multi-selection), and review statuses with content-based identity.
+  - Milestone 3 — Custom Quality Rules: implemented in four steps (rule engine, rule state, Quality page section and rule builder, final QA and documentation); automated tests and real-browser checks pass. Awaiting manual acceptance; Phase 3 is not closed until then. Six rule types with semantic column compatibility, Invalid rules with reasons and no redirection, rule revisions, one-rule and enabled-rule runs (including explicit runs of disabled rules), results per source with run time and Outdated detection, failure reasons and paginated failing rows, all separate from the Quality Score.
+- **Phase 4 — Cleaning & State:** planned; not started.
 
 ## 4. Phase 2 — Import: First Vertical Slice
 
