@@ -62,6 +62,10 @@ class ChangeSummary:
 
     ``cells_set_missing`` counts changed cells that became missing, so it never exceeds
     ``cells_changed``. Columns are listed by name, in order, before and after.
+
+    ``cells_changed`` counts cells of rows present both before and after; the cells of
+    removed rows are reported only through the row counts, so an operation that only
+    removes rows changes no cells (``core.cleaning.support.summarize``).
     """
 
     rows_before: int

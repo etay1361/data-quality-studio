@@ -65,6 +65,10 @@ class CleaningOperationError(CleaningError):
     """A cleaning operation could not be computed (for example, invalid input data)."""
 
 
+class CleaningConfigError(CleaningOperationError):
+    """A cleaning action's settings cannot be used (refused when the action is created)."""
+
+
 class StalePreviewError(CleaningError):
     """A preview no longer matches the current Cleaned data, so it cannot be applied."""
 

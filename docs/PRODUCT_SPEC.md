@@ -383,9 +383,23 @@ Where compatible, support:
 - Backward fill.
 - Drop affected rows.
 
+Rules (implemented in Phase 4, Milestone 2):
+
+- Missing means a cell the dataset stores as missing (an empty CSV cell, for example). Text such as `N/A` or an empty string is a value and is never treated as missing by cleaning; Quality reports it as a suspected missing marker instead.
+- One or more columns can be selected; each is handled independently. Columns without missing values stay unchanged, and an action that changes nothing is not added to the history.
+- A fill never changes a column's type or alters the value it writes. A fixed value must suit the column (a number, a whole number within range for integer columns, True or False, text, a date and time with a time zone exactly when the column has one, a duration, or an existing category). A value that does not fit is refused with an explanation.
+- Mean and median need numeric columns. For integer columns they must be whole numbers; a fractional mean or median is refused rather than rounded or converted, and the user can fill with a fixed value or the mode instead.
+- Mode works for all column types. When several values are equally frequent, the one that appears first in the column is used.
+- Forward fill copies the previous value down the rows, and backward fill copies the next value up, in the current row order. Missing values at the start (forward) or end (backward) stay missing and are reported.
+- Drop affected rows removes every row that is missing a value in any selected column. Remaining rows keep their order and row labels.
+- The mean, median, or mode of a column with missing values but no values at all cannot be computed and is refused.
+- Each applied step records how many cells were filled, how many stay missing, and the value used per column.
+
 ### Duplicate Handling
 
 Support removing exact duplicate rows while keeping the first occurrence.
+
+A row is a duplicate when every value equals the value of an earlier row in the same column. Values are compared exactly, without converting them to text: in columns of mixed types, `1`, `1.0`, `True`, and `"1"` are different values. Missing values in the same column count as equal. Row labels are not compared. Remaining rows keep their order and row labels. There is no fuzzy or approximate matching.
 
 ### Cleaning Workflow
 

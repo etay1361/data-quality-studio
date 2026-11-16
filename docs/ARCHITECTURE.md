@@ -468,7 +468,33 @@ The Cleaned version is the highest version issued for the dataset, so the next v
 
 Profiling, Quality runs, custom rule results, and cached column information record `(dataset_id, source, version)`. A new Cleaned version therefore makes Cleaned results Outdated without clearing anything, Original's results stay current, and custom rule definitions are kept. A dataset replacement clears the history, the preview, and all dataset-scoped work. A preview or step ID kept from before cannot act on the new dataset.
 
-### 7.6 Known Limitations
+### 7.6 Implemented Operations
+
+Operations live in `core/cleaning/` and implement `CleaningOperation` as frozen dataclasses. Their settings are validated when they are created (`CleaningConfigError`, a `CleaningOperationError`), and their data-dependent checks run when they are applied:
+
+| Operation | Module | Settings |
+|---|---|---|
+| `FillMissing` | `missing_values.py` | `columns`; `method`: `value`, `mean`, `median`, `mode`, `forward_fill`, `backward_fill`; `value` for the fixed-value method. |
+| `DropMissingRows` | `missing_values.py` | `columns`. A row is removed when it misses a value in any of them. |
+| `RemoveDuplicateRows` | `duplicates.py` | None. Exact whole-row duplicates, keep first. |
+
+Shared helpers are in `support.py`:
+
+- `resolve_columns` selects columns by name, compared as text. It refuses unknown or ambiguous names.
+- `value_codes` assigns exact per-column value codes. Object columns key each cell on its type and value, so nothing is compared as text.
+- `summarize` builds the `ChangeSummary`.
+
+`cells_changed` counts changed cells only in rows that exist both before and after. Removed rows are reported only by the row counts, so the two numbers never count the same change twice.
+
+A fill never changes a column's dtype or the value it writes:
+
+- a fill value must fit the column (including Arrow round trips and time units);
+- integer statistics are computed exactly and must be whole numbers;
+- a final check refuses any change of dtype or of written values.
+
+PRODUCT_SPEC.md, section 7, lists the user-facing rules.
+
+### 7.7 Known Limitations
 
 - The memory limit is an estimate of retained snapshot memory, not of process memory.
 - Isolation does not extend to private pandas internals.
@@ -478,6 +504,9 @@ Profiling, Quality runs, custom rule results, and cached column information reco
 - Preview sample rows are chosen heuristically, for display only.
 - The operation object of a preview remains the caller's: changing its configuration after the preview makes Apply fail safely rather than apply the change.
 - Quality review records are kept per finding until the dataset is replaced, so they can accumulate across many Cleaned versions.
+- CSV columns of whole numbers that contain missing cells are imported as decimals. Their mean or median can therefore be fractional, which is correct for that column type.
+- Duplicate detection treats `0.0` and `-0.0` as equal, and a tuple containing `NaN` as different from an equal-looking tuple.
+- Mean and median support numeric columns only, not dates or durations.
 
 ## 8. Analysis Workspace Architecture
 
