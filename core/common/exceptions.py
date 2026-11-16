@@ -52,3 +52,57 @@ class RuleDefinitionError(StudioError):
 
 class RuleNotFoundError(StudioError):
     """A custom quality rule was requested that does not exist (for example, deleted)."""
+
+
+# --- Cleaning (Phase 4) ----------------------------------------------------------------
+
+
+class CleaningError(StudioError):
+    """Base class for cleaning failures. Managed data is unchanged when one is raised."""
+
+
+class CleaningOperationError(CleaningError):
+    """A cleaning operation could not be computed (for example, invalid input data)."""
+
+
+class StalePreviewError(CleaningError):
+    """A preview no longer matches the current Cleaned data, so it cannot be applied."""
+
+
+class PreviewMismatchError(CleaningError):
+    """Recomputing an operation for Apply produced data that differs from its preview."""
+
+
+class CleaningLimitError(CleaningError):
+    """Applying would exceed a history limit; nothing was applied or discarded.
+
+    ``limit`` names the exceeded limit ("retained_bytes" or "steps"); ``used`` is the
+    amount the history would need and ``maximum`` the configured limit, in the limit's
+    unit (bytes or steps).
+    """
+
+    def __init__(self, message: str, *, limit: str, used: int, maximum: int) -> None:
+        super().__init__(message)
+        self.limit = limit
+        self.used = used
+        self.maximum = maximum
+
+
+class StepNotFoundError(CleaningError):
+    """A cleaning history step was requested that is not in the current history."""
+
+
+class StepNotRestorableError(CleaningError):
+    """A cleaning history step's snapshot was released, so it cannot be restored."""
+
+
+class SnapshotDataError(CleaningError):
+    """Data cannot be stored as a snapshot, because a value could be changed in place."""
+
+
+class FingerprintError(CleaningError):
+    """Data holds a type or value that cleaning cannot fingerprint, so it cannot be verified."""
+
+
+class StepReleaseError(CleaningError):
+    """A snapshot cannot be released (the Original and current snapshots are always kept)."""

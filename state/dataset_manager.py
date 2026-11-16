@@ -9,11 +9,14 @@ An import creates a ``ManagedDataset`` holding:
 - the initial version state (Original v1, Cleaned v1).
 
 Ownership and copying. The imported table is deep-copied once, so the caller's
-DataFrame and the managed data share nothing. pandas 3 always uses copy-on-write, so
-the Cleaned dataset and every DataFrame returned by the accessors can be cheap
-shallow copies: changing a returned DataFrame copies the affected data first and never
-alters the managed datasets. Index objects are copied as well because their metadata
-(for example ``.name``) is mutable in place.
+DataFrame and the managed data share nothing. Every DataFrame the accessors return is an
+``isolated_copy`` (``core.cleaning.snapshots``): it shares only immutable Arrow-backed
+columns (imported text) with the managed data and copies everything else, together with
+labels and ``attrs``. Changing a returned DataFrame in any way pandas offers, including
+direct array writes such as ``Series.array[i] = x`` or a NumPy view made writable,
+never alters Original, Cleaned, or the cleaning history. Only private pandas internals
+or memory tricks (ctypes) lie outside this boundary. ``SourceData`` makes its copy
+lazily, so reading only its identity copies nothing.
 
 Replacing an active dataset requires explicit confirmation. A confirmed replacement
 clears all dataset-scoped session work; an unconfirmed one changes nothing.
@@ -21,18 +24,43 @@ clears all dataset-scoped session work; an unconfirmed one changes nothing.
 Read-only features (Profiling, Quality) select Original or Cleaned with
 ``get_source``. It returns the data together with the dataset identity and version, so
 results can record exactly what they were computed from.
+
+Cleaning (Phase 4). Every ``ManagedDataset`` holds its cleaning history
+(``core.cleaning.history``), started on import with an initial step for Original. The
+Cleaned dataset is always the history's current snapshot (the same object), so there
+is one source of truth. ``commit_cleaning`` is the only way cleaning changes the
+dataset: it builds a new ``ManagedDataset`` with the new history, Cleaned data, and
+version, and installs it with a single assignment, so readers see either the old state
+or the new one, never a mix. ``state.cleaning_manager`` decides what to commit.
+
+Versions. The Cleaned version of a dataset only ever increases, and every change of
+the Cleaned data gets a new one: it is the highest version issued for the dataset, so
+the next one is always ``versions.cleaned + 1``, never derived from history steps (a
+Restore makes an older step current, but the restored data gets a new version).
+Results computed from a Cleaned version (Profiling, Quality, custom rules) record
+``(dataset_id, source, version)`` and become Outdated as soon as it changes; Original
+results are unaffected.
 """
 
+import dataclasses
 import uuid
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property
 from typing import Any, Final
 
 import pandas as pd
 
+from core.cleaning.history import start_history
+from core.cleaning.snapshots import isolated_copy
+from core.common.cleaning_types import CleaningHistory
 from core.common.data_types import ColumnSchema, DatasetSource, FileType, ImportOptions
-from core.common.exceptions import NoActiveDatasetError, ReplacementNotConfirmedError
+from core.common.exceptions import (
+    CleaningError,
+    NoActiveDatasetError,
+    ReplacementNotConfirmedError,
+)
 from core.ingestion.file_reader import ParsedDataset
 from state import session_manager
 
@@ -69,26 +97,37 @@ class DatasetVersions:
 
 @dataclass(frozen=True, eq=False)
 class ManagedDataset:
-    """The session's active dataset. Read it through this module's accessors."""
+    """The session's active dataset. Read it through this module's accessors.
+
+    ``cleaned`` is ``history.current.snapshot`` (see the module documentation); both
+    belong to the dataset and are never handed out directly.
+    """
 
     metadata: DatasetMetadata
     versions: DatasetVersions
     original: pd.DataFrame = field(repr=False)
     cleaned: pd.DataFrame = field(repr=False)
+    history: CleaningHistory = field(repr=False)
 
 
 @dataclass(frozen=True, eq=False)
 class SourceData:
     """A managed dataset selected for read-only use, with what is needed to label results.
 
-    ``data`` is a copy-on-write copy: changing it never affects the managed datasets.
-    ``dataset_id``, ``source``, and ``version`` identify exactly what was read.
+    ``dataset_id``, ``source``, and ``version`` identify exactly what was read. ``data``
+    is an isolated copy, made on first access and then reused by this object: changing
+    it never affects the managed datasets. ``_stored`` is the managed frame itself;
+    never read it outside this module.
     """
 
     dataset_id: str
     source: DatasetSource
     version: int
-    data: pd.DataFrame = field(repr=False)
+    _stored: pd.DataFrame = field(repr=False)
+
+    @cached_property
+    def data(self) -> pd.DataFrame:
+        return _detached(self._stored)
 
     @property
     def label(self) -> str:
@@ -129,11 +168,13 @@ def import_dataset(
         is_sample=is_sample,
         imported_at=datetime.now(UTC),
     )
+    history = start_history(original, version=INITIAL_VERSION, applied_at=metadata.imported_at)
     dataset = ManagedDataset(
         metadata=metadata,
         versions=DatasetVersions(original=INITIAL_VERSION, cleaned=INITIAL_VERSION),
         original=original,
-        cleaned=_detached(original),
+        cleaned=history.current.snapshot,
+        history=history,
     )
 
     session_manager.reset_dataset_scoped_state(store)
@@ -179,8 +220,56 @@ def get_source(store: Mapping[str, Any], source: DatasetSource) -> SourceData:
         dataset_id=dataset.metadata.dataset_id,
         source=selected,
         version=version,
-        data=_detached(data),
+        _stored=data,
     )
+
+
+def get_dataset(store: Mapping[str, Any]) -> ManagedDataset:
+    """The active ``ManagedDataset``, for state managers only.
+
+    Its frames and history snapshots belong to the session: never change them or hand
+    them to pages or operations (use the accessors, which return isolated copies).
+    """
+    return _active(store)
+
+
+def commit_cleaning(
+    store: MutableMapping[str, Any],
+    base: ManagedDataset,
+    history: CleaningHistory,
+    *,
+    new_version: bool,
+) -> ManagedDataset:
+    """Install ``history`` as the active dataset's cleaning history, atomically.
+
+    ``base`` is the dataset the change was computed from; the change is refused
+    (``CleaningError``, nothing changed) when another dataset or state is active by
+    now. ``history`` must belong to the same Original. The Cleaned data becomes
+    ``history.current.snapshot``. With ``new_version`` the Cleaned version becomes
+    ``base.versions.cleaned + 1`` (the data changed); otherwise it stays (for example
+    when only restore points were released). Returns the installed dataset.
+    """
+    if store.get(session_manager.ACTIVE_DATASET_KEY) is not base:
+        raise CleaningError(
+            "The active dataset changed while this cleaning action was prepared, so "
+            "nothing was changed. Try again."
+        )
+    if history.initial.snapshot is not base.history.initial.snapshot:
+        raise ValueError("the history does not belong to the active dataset")
+    version = base.versions.cleaned + (1 if new_version else 0)
+    if history.current.version > version:
+        raise ValueError(
+            f"the current step's version {history.current.version} exceeds the Cleaned "
+            f"version {version}"
+        )
+    updated = dataclasses.replace(
+        base,
+        versions=DatasetVersions(base.versions.original, version),
+        cleaned=history.current.snapshot,
+        history=history,
+    )
+    store[session_manager.ACTIVE_DATASET_KEY] = updated  # the single, atomic change
+    return updated
 
 
 def _active(store: Mapping[str, Any]) -> ManagedDataset:
@@ -191,8 +280,5 @@ def _active(store: Mapping[str, Any]) -> ManagedDataset:
 
 
 def _detached(data: pd.DataFrame) -> pd.DataFrame:
-    """Return a copy-on-write copy that cannot change ``data`` or its axes."""
-    copy = data.copy(deep=False)
-    copy.index = data.index.copy()
-    copy.columns = data.columns.copy()
-    return copy
+    """Return a copy through which ``data`` cannot be changed (see the module docs)."""
+    return isolated_copy(data)

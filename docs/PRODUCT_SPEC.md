@@ -411,6 +411,8 @@ Revert and reset require confirmation.
 
 A failed operation must not partially modify managed data.
 
+The history keeps the data of every step so it can be restored. It is bounded (by default 50 applied steps and about 256 MiB of earlier states, an estimate): when a limit is reached, applying is refused until the user reverts, resets, or releases older restore points. A released step stays listed but can no longer be restored. Nothing is discarded automatically.
+
 ### Data Protection
 
 - Original data must remain unchanged.

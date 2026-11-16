@@ -359,6 +359,8 @@ Changes must be:
 - Recorded.
 - Reversible.
 
+The Cleaned dataset is always the current snapshot of the dataset's cleaning history and changes only through `state/cleaning_manager.py` (section 7).
+
 ### 6.4 Dataset Replacement
 
 Replacing an active dataset requires confirmation.
@@ -379,62 +381,103 @@ These clearing steps apply only when the active dataset is replaced by a new imp
 
 ## 7. Cleaning Pipeline Architecture
 
+The cleaning foundation (Phase 4, Milestone 1) is implemented in four layers. Each depends only on the ones before it:
+
+| Module | Responsibility |
+|---|---|
+| `core/common/cleaning_types.py` | Contracts: `CleaningOperation`, `OperationResult`, `ChangeSummary`, `CleaningPreview`, `CleaningStep`, `CleaningHistory`, `HistoryEntry`, `HistoryLimits`. |
+| `core/cleaning/snapshots.py` | Snapshot isolation, isolated copies for callers, retained-memory estimates, no-op detection. |
+| `core/cleaning/history.py` | The pure history: start, append (with limits), restore, reset, release, usage. |
+| `core/cleaning/pipeline.py` | Safe execution, previews, result fingerprints, and verification for Apply. |
+| `state/cleaning_manager.py` | Orchestration against the active dataset; the only API pages use. |
+
+`state/dataset_manager.py` owns the history as part of the `ManagedDataset` and commits every change through `commit_cleaning`.
+
 ### 7.1 Operation Contracts
 
-Each cleaning step should be represented as structured data.
+Each cleaning action is a configured object implementing the `CleaningOperation` protocol: `operation_type` (a stable identifier), `columns` (the target columns), `describe()` (a one-line description), and `apply(data) -> OperationResult`. The state layer and the history work only with this protocol, so a new action, such as Missing Values or Duplicates handling, is added in `core/cleaning/` without changing the dataset manager or the history.
 
-A cleaning operation contains:
+An `OperationResult` holds the result data, a `ChangeSummary` (rows and column names before and after, changed cells, cells set to missing), and the resolved settings the operation computed from the data (for example the mean used for filling).
 
-- Operation type.
-- Target columns.
-- Validated parameters.
-- Relevant execution metadata.
+The pipeline enforces the contract that the protocol's documentation lists:
 
-Use typed structures or dataclasses where appropriate.
+- Results must be deterministic and structurally consistent with their input.
+- A result equal to its input must report no changes.
+- Cells must be immutable values.
+- Resolved settings may be text-keyed mappings, tuples, and supported scalars only.
+- Failures are reported as `CleaningOperationError`.
 
-Avoid storing arbitrary executable Python code as cleaning steps.
+Steps store the operation type, description, columns, summary, and resolved settings, never executable code.
 
-### 7.2 Preview Isolation
+### 7.2 Execution, Preview Isolation, and Data Protection
 
-Preview execution must operate on isolated data.
+`run_operation` never passes stored data to an operation. The operation receives an *isolated working copy*: every column backed by writable memory (NumPy, object pointer arrays, masked, categorical, time-zone-aware) is copied, and only immutable Arrow-backed columns (imported text) are shared. Afterwards, result columns that are still untouched copies are pointed back at the stored memory, so unchanged columns are not stored twice.
 
-The preview must not mutate:
+A preview (`create_preview`) runs the operation on the current Cleaned data and records:
 
-- Original.
-- The active Cleaned dataset.
-- The applied-step history.
-- Saved analysis artifacts.
+- the dataset, Cleaned version, and current step it was computed from;
+- the operation, its summary, and its resolved settings;
+- whether the data changes, determined by comparing the data itself;
+- a SHA-256 fingerprint of the complete result (labels, dtypes, and every value, by exact type);
+- at most 25 sample rows before and after, with their original row labels.
 
-### 7.3 Atomic Commit
+The full result is not kept. Previewing never changes Original, Cleaned, the history, or other session work.
 
-When the user confirms a preview:
+Isolation guarantees:
 
-1. Verify the preview is based on the current source version.
-2. Validate the operation.
-3. Execute it safely.
-4. Commit the resulting Cleaned dataset and history together.
-5. Increment the Cleaned version.
-6. Update dependent artifact freshness.
+- **Callers:** the dataset accessors (`get_original`, `get_cleaned`, `get_source(...).data`) and `get_step_data` return isolated copies. No write pandas offers on them can reach Original, Cleaned, or a history snapshot, including direct array writes (`Series.array[i] = x`), NumPy views made writable, label renames, and nested `attrs`.
+- **Previews:** `create_preview` and `get_preview` return copies whose samples are the caller's to change. History entries carry metadata only.
+- **Boundary:** private pandas internals and memory tricks (for example ctypes) are outside these guarantees.
 
-If execution fails, managed state must remain unchanged.
+### 7.3 Atomic Apply
 
-### 7.4 Replay and Revert
+`apply_preview` changes nothing until its final step:
 
-The cleaning pipeline must support deterministic replay.
+1. The preview's dataset, Cleaned version, and base step must all still be current (`StalePreviewError`).
+2. The operation is recomputed on an isolated copy of the current Cleaned data. The result must match the preview's fingerprint, summary, and resolved settings (`PreviewMismatchError`).
+3. A result that changes nothing is a no-op: no step and no new version, even at the history limits.
+4. Otherwise one step is appended under the history limits (`CleaningLimitError`).
+5. The history, Cleaned data, and version are installed with one assignment of a new `ManagedDataset` (`commit_cleaning`). The commit is refused if the active dataset changed in the meantime.
 
-Reverting to a selected step rebuilds Cleaned from Original using the retained prefix of the applied pipeline.
+Any exception leaves the dataset, history, version, and stored preview exactly as they were.
 
-Resetting Cleaned restores the Original content and clears the applied steps.
+### 7.4 History, Restore, and Reset
 
-Revert and reset require confirmation.
+Snapshots, not replay, are the source of truth. The history starts with an initial step whose snapshot shares Original's memory. Every data-changing Apply adds one step holding an isolated snapshot of its result, and the Cleaned dataset is always the current step's snapshot.
+
+- **Restore** makes an earlier, still-restorable step current and discards the later steps. Restoring the current step is a no-op.
+- **Reset** keeps only the initial step. Resetting a history with no applied steps is a no-op.
+- **Release** frees the snapshots of earlier steps to save memory, all or nothing. Released steps keep their metadata but can no longer be restored. Original and the current step can never be released, and releasing changes neither the data nor its version.
+
+Operations are not replayed. Instead, Apply verifies their determinism against the preview, and each step records the resolved settings needed to describe or reproduce it.
+
+Limits (`HistoryLimits`, configurable per session, defaults 256 MiB and 50 applied steps):
+
+- The *estimated* memory retained by snapshots other than Original and the current data is counted, with shared buffers counted once and anything unidentifiable counted in full. It is an estimate, not a bound on process memory.
+- An Apply that would exceed a limit is refused. History is never discarded or released automatically.
+- Released steps still count toward the step limit.
+- Restore, Reset, and Release stay available when a limit is reached or lowered.
 
 ### 7.5 Versioning
 
-Cleaned versions must increase monotonically for each committed state transition.
+The Cleaned version is the highest version issued for the dataset, so the next version is always `versions.cleaned + 1`. It is never derived from history steps.
 
-A reverted dataset must receive a new version identifier rather than reusing an older version.
+- **New version:** Apply, Restore, and a Reset that changes the data.
+- **Same version:** no-ops, previews, releases, and a Reset whose data equals the current data. Such a Reset still discards the stored preview, and a kept preview fails the base-step check.
+- Versions are never reused within a dataset.
 
-This prevents previously saved artifacts from appearing current incorrectly.
+Profiling, Quality runs, custom rule results, and cached column information record `(dataset_id, source, version)`. A new Cleaned version therefore makes Cleaned results Outdated without clearing anything, Original's results stay current, and custom rule definitions are kept. A dataset replacement clears the history, the preview, and all dataset-scoped work. A preview or step ID kept from before cannot act on the new dataset.
+
+### 7.6 Known Limitations
+
+- The memory limit is an estimate of retained snapshot memory, not of process memory.
+- Isolation does not extend to private pandas internals.
+- Reading `.data` copies the non-Arrow columns once per selection, bounded by the 20 MB import limit.
+- Fingerprints treat the same time zone from different libraries (pytz and zoneinfo) as different, and `0.0` and `-0.0` as different values.
+- Resolved settings cannot contain lists or sets, only tuples and frozensets. A frozenset is fingerprinted in sorted order, so its order is not recorded.
+- Preview sample rows are chosen heuristically, for display only.
+- The operation object of a preview remains the caller's: changing its configuration after the preview makes Apply fail safely rather than apply the change.
+- Quality review records are kept per finding until the dataset is replaced, so they can accumulate across many Cleaned versions.
 
 ## 8. Analysis Workspace Architecture
 
@@ -579,11 +622,9 @@ Suggested responsibilities:
 
 ### `dataset_manager.py`
 
-- Import and replace datasets.
-- Access managed Original and Cleaned.
-- Apply confirmed cleaning transitions.
-- Manage dataset versions.
-- Coordinate cleaning history.
+- Import and replace datasets; each import starts the dataset's cleaning history.
+- Access managed Original and Cleaned (isolated copies, section 7.2).
+- Install cleaning transitions atomically (`commit_cleaning`) and manage dataset versions (section 7.5).
 - Provide read-only access to the selected source (Original or Cleaned) together with its dataset identifier and version (`get_source`), so results can record what they were computed from.
 
 ### `quality_manager.py`
@@ -595,6 +636,14 @@ Suggested responsibilities:
 - Store review statuses (Reviewed, Ignored) per source by finding identity with the evidence they were set against, apply them to later runs only when both match, and refuse review changes on Outdated results.
 - Keep all rules, results, and review statuses under dataset-scoped session keys, so a confirmed dataset replacement clears them.
 - Custom rules: keep definitions in creation order with a stable ID and a revision that increases with each edit; refuse duplicate names; run one rule (enabled or not) or all enabled rules; keep the latest result per rule and source with its run time; report Outdated when the source version or the rule revision changed. Column information for the rule builder and rule validity are cached per source version, so page reruns do not re-infer column types.
+
+### `cleaning_manager.py`
+
+- Create, store, return, and discard the cleaning preview (one at a time, dataset-scoped).
+- Apply a preview atomically after checking its base and verifying the recomputed result (section 7.3).
+- Restore an earlier step, reset to Original, and release restore points (section 7.4).
+- Report the history (metadata only), step data (isolated copies), usage, and limits.
+- Work with operations only through the `CleaningOperation` protocol.
 
 ### `workspace_manager.py`
 
@@ -646,7 +695,7 @@ Guidelines:
 - Copy data defensively where ownership boundaries require it.
 - Avoid recalculating expensive profiles unnecessarily. Profiling results are cached per dataset identifier, source, and version under a dataset-scoped session key: each version is profiled once, and replacing the dataset clears the cache.
 - Keep previews bounded without truncating underlying results. For example, the cached profile keeps every value that does not match a column's likely type, and the Profiling page renders that list one page at a time.
-- Evaluate memory implications of saved snapshots.
+- Evaluate memory implications of saved snapshots. Cleaning snapshots share unchanged columns with each other and with Original; the retained memory of earlier states is estimated and bounded by the history limits (section 7.4).
 - Benchmark representative operations.
 - Document limitations discovered during testing.
 

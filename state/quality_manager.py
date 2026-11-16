@@ -347,7 +347,10 @@ def rule_validity(store: Store, rule: QualityRule, source: DatasetSource) -> Rul
     """Whether the rule can be evaluated on the selected source's current data.
 
     Cached per rule revision and source version, so showing the rule list does not
-    re-infer column types on every page rerun.
+    re-infer column types on every page rerun. Entries that can never be used again
+    (an older version of a source, a rule's earlier revision, a deleted rule) are pruned
+    whenever a new entry is added, so the cache holds at most one entry per saved rule
+    and source, however many Cleaned versions cleaning creates.
     """
     selected = dataset_manager.get_source(store, source)
     key = (
@@ -357,8 +360,16 @@ def rule_validity(store: Store, rule: QualityRule, source: DatasetSource) -> Rul
     )
     cache = store.setdefault(RULE_VALIDITY_KEY, {})
     if key not in cache:
+        _prune_rule_validity(store, cache)
         cache[key] = custom_rules.rule_validity(rule, selected.data)
     return cache[key]
+
+
+def _prune_rule_validity(store: Store, cache: dict) -> None:
+    current = {current_identity(store, source) for source in DatasetSource}
+    saved = {(rule.rule_id, rule.revision) for rule in list_rules(store)}
+    for stale in [key for key in cache if key[2] not in current or key[:2] not in saved]:
+        del cache[stale]
 
 
 def run_rule(store: Store, rule_id: str, source: DatasetSource) -> RuleRun:

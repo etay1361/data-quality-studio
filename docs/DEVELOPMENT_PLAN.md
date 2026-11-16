@@ -145,11 +145,12 @@ As of November 15, 2026:
   - Clear handling of invalid, malformed, and unsupported files.
   - Page modules moved from `pages/` to `views/` to avoid Streamlit's legacy multipage routing (ARCHITECTURE.md, section 3).
   - Data-integrity fix, completed and approved after manual review: CSV values are read as exact text and converted only without loss, so leading zeros (`007`) and long numeric codes are preserved. Only empty cells are missing values; markers such as `N/A` stay text and are reported. CSV column types can be reviewed on the Import page: any column can be kept as text, and a conversion that changes values shows before → after examples directly below the type table and requires explicit acceptance before importing.
-- **Phase 3 — Profiling & Quality:** in progress.
+- **Phase 3 — Profiling & Quality:** completed and committed (`feat: complete custom quality rules phase`).
   - Milestone 1 — Profiling: completed and approved after manual review. Dataset overview, column overview with search and sorting, column details with statistics and charts, stored versus likely semantic types (including identifier detection for codes such as `ORD-100001`), recognition percentages, paginated access to every mismatching value, informational conversion recommendations, a Focused Range histogram view, Original/Cleaned selection, and caching per dataset version.
   - Milestone 2 — Automatic Quality Checks: completed, approved after manual QA, and committed (`feat: complete quality analysis and issue review workflow`). Six checks, the Quality Score, the run engine with failure isolation, results per source and version with Outdated detection, the Quality page (overview, check results, Issue Explorer with persistent multi-selection), and review statuses with content-based identity.
-  - Milestone 3 — Custom Quality Rules: implemented in four steps (rule engine, rule state, Quality page section and rule builder, final QA and documentation); automated tests and real-browser checks pass. Awaiting manual acceptance; Phase 3 is not closed until then. Six rule types with semantic column compatibility, Invalid rules with reasons and no redirection, rule revisions, one-rule and enabled-rule runs (including explicit runs of disabled rules), results per source with run time and Outdated detection, failure reasons and paginated failing rows, all separate from the Quality Score.
-- **Phase 4 — Cleaning & State:** planned; not started.
+  - Milestone 3 — Custom Quality Rules: completed in four steps (rule engine, rule state, Quality page section and rule builder, final QA and documentation), accepted, and committed. Six rule types with semantic column compatibility, Invalid rules with reasons and no redirection, rule revisions, one-rule and enabled-rule runs (including explicit runs of disabled rules), results per source with run time and Outdated detection, failure reasons and paginated failing rows, all separate from the Quality Score.
+- **Phase 4 — Cleaning & State:** in progress.
+  - Milestone 1 — Cleaning Foundation: implemented in six reviewed steps (contracts, snapshots and memory accounting, history, pipeline, dataset and state integration, final audit); awaiting final approval. No cleaning action or Cleaning page exists yet. Operation contract, isolated execution, previews with full-result fingerprints, verified atomic Apply, snapshot history with Restore, Reset, and released restore points, history limits, monotonic Cleaned versions, and freshness of Profiling and Quality results (ARCHITECTURE.md, section 7).
 
 ## 4. Phase 2 — Import: First Vertical Slice
 
@@ -344,7 +345,7 @@ Implement:
 
 - Apply confirmed operations atomically.
 - Maintain ordered applied steps.
-- Replay pipeline operations.
+- Keep a snapshot per applied step, so Revert and Reset never replay operations (the approved Phase 4 design); record each step's resolved settings, and verify determinism by recomputing at Apply.
 - Revert to a selected step.
 - Reset cleaned data to original.
 - Track monotonic cleaned-source versions.
@@ -363,7 +364,7 @@ Implement:
 - Test each cleaning operation.
 - Test preview isolation.
 - Test failed-operation rollback.
-- Test pipeline replay.
+- Test Apply verification against the preview (fingerprint, summary, settings).
 - Test revert and reset.
 - Test source-version changes.
 - Test original-data immutability.
@@ -374,7 +375,7 @@ Implement:
 - Every supported cleaning operation is functional.
 - Preview does not mutate managed state.
 - Changes require explicit confirmation.
-- Applied steps can be replayed and reverted.
+- Applied steps are recorded and can be reverted.
 - Reset restores original content.
 - Failed operations leave state unchanged.
 - Original data remains protected.
