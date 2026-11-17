@@ -477,10 +477,16 @@ Operations live in `core/cleaning/` and implement `CleaningOperation` as frozen 
 | `FillMissing` | `missing_values.py` | `columns`; `method`: `value`, `mean`, `median`, `mode`, `forward_fill`, `backward_fill`; `value` for the fixed-value method. |
 | `DropMissingRows` | `missing_values.py` | `columns`. A row is removed when it misses a value in any of them. |
 | `RemoveDuplicateRows` | `duplicates.py` | None. Exact whole-row duplicates, keep first. |
+| `TrimWhitespace` | `text.py` | `columns`; `collapse_spaces`. |
+| `ChangeCase` | `text.py` | `columns`; `case`: `lower`, `upper`. |
+| `ReplaceValues` | `replace.py` | `columns`; `find`; `replacement` (`None` makes the cell missing); `match`: `whole_value` (exact, by type) or `within_text` (literal substring, text cells only). |
+| `ConvertType` | `conversion.py` | `columns`; `target`: `integer` (`Int64`), `decimal` (`float64`), `boolean` (`boolean`), `datetime` (`datetime64[us]`), `text` (`str`); `date_format` and `timezone` for `datetime`. |
 
 Shared helpers are in `support.py`:
 
-- `resolve_columns` selects columns by name, compared as text. It refuses unknown or ambiguous names.
+- `values.py` holds the type rules for setting values (`compatible_value`), shared by fills and replacement. `text.py` transforms each distinct text once, identically for every text storage type.
+
+`resolve_columns` selects columns by name, compared as text. It refuses unknown or ambiguous names.
 - `value_codes` assigns exact per-column value codes. Object columns key each cell on its type and value, so nothing is compared as text.
 - `summarize` builds the `ChangeSummary`.
 
@@ -507,6 +513,9 @@ PRODUCT_SPEC.md, section 7, lists the user-facing rules.
 - CSV columns of whole numbers that contain missing cells are imported as decimals. Their mean or median can therefore be fractional, which is correct for that column type.
 - Duplicate detection treats `0.0` and `-0.0` as equal, and a tuple containing `NaN` as different from an equal-looking tuple.
 - Mean and median support numeric columns only, not dates or durations.
+- Type conversion accepts one date format per column. It does not read text with time-zone offsets, two-digit years, or month names. Number text with separators, currency, or percent signs must be cleaned by value replacement first.
+- A conversion's `cells_changed` counts every non-missing cell of a converted column, because each value changes type. Text actions count only cells whose text changed.
+- Changing case can merge values that differed only in case; Quality's Inconsistent Text check reports such variants beforehand.
 
 ## 8. Analysis Workspace Architecture
 

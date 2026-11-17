@@ -401,6 +401,28 @@ Support removing exact duplicate rows while keeping the first occurrence.
 
 A row is a duplicate when every value equals the value of an earlier row in the same column. Values are compared exactly, without converting them to text: in columns of mixed types, `1`, `1.0`, `True`, and `"1"` are different values. Missing values in the same column count as equal. Row labels are not compared. Remaining rows keep their order and row labels. There is no fuzzy or approximate matching.
 
+### Text Cleaning and Value Replacement
+
+Rules (implemented in Phase 4, Milestone 3):
+
+- **Trim:** removes whitespace around text values. Optionally, repeated whitespace inside values is collapsed into one space, which addresses the repeated spaces that the Inconsistent Text check reports. A value of only spaces becomes empty text, never a missing value.
+- **Case:** converts text to lower or upper case. Unicode rules apply, so `ß` becomes `SS`.
+- **Replace a whole value:** replaces cells whose entire value equals the value to find, compared by type, so the text `1` never matches the number 1. Case and spaces count. Both values must suit the column's type. The replacement can be "missing", for example to turn the text `N/A` into a missing value before converting a column to numbers. That is refused for column types that cannot hold missing values.
+- **Replace text within values:** replaces every occurrence of a literal text inside text values. The match is case-sensitive, and there are no wildcards or patterns.
+- These actions change text only. In columns of mixed types, numbers, dates, and other values are left exactly as they are, never converted to text. Columns without text are refused, and so are categorical columns. Missing values stay missing.
+
+### Data-Type Conversion
+
+A column can be converted to Integer, Decimal, Boolean, Date/time, or Text. Conversion is all or nothing: if any value cannot be converted exactly, nothing changes, and the reason is shown with the number of affected values and examples with their row numbers. A value is never turned into a missing value, a zero, or a rounded number. Missing values stay missing.
+
+- **Integer:** whole numbers within the 64-bit range, written as plain numbers (`1`, `+3`, `1.0`, `1e3`). Decimal values must have no fractional part.
+- **Decimal:** numbers that a decimal column stores exactly, which means at most 15 significant digits for numbers written as text.
+- **Boolean:** `True`, `TRUE`, `true`, `False`, `FALSE`, `false`, and the numbers 0 and 1.
+- **Date/time:** text in one of the date formats Profiling recognizes. The format can be chosen. Otherwise, the one format that every value matches is used. When the values could be read either day first or month first, the user must choose the format; it is never guessed. Values in several formats are refused. An optional time zone states the zone that times without a zone are in. Times that do not exist or are ambiguous in that zone because of a daylight-saving change are refused. A column that already has a time zone is never moved to another one.
+- **Text:** every value is written as text: numbers in their shortest exact form, Booleans as `True`/`False`, and dates as `YYYY-MM-DD`, or ISO 8601 with a time of day where any value has one.
+- Number text is read as Profiling reads it (surrounding spaces are ignored). Values with a leading zero (`007`) are codes and are not converted. Thousands separators, currency signs, and percent signs are not numbers. Use value replacement to clean them first.
+- A column that already has the target type is left unchanged. That is a no-op, and no step is added.
+
 ### Cleaning Workflow
 
 Every cleaning operation follows:

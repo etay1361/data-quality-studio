@@ -28,7 +28,24 @@ import numpy as np
 import pandas as pd
 
 from core.common.cleaning_types import ChangeSummary
-from core.common.exceptions import CleaningOperationError
+from core.common.exceptions import CleaningConfigError, CleaningOperationError
+
+
+def column_names(columns: Iterable[str]) -> tuple[str, ...]:
+    if isinstance(columns, str):
+        columns = (columns,)
+    names = tuple(columns)
+    if not names:
+        raise CleaningConfigError("Select at least one column.")
+    if not all(isinstance(name, str) and name for name in names):
+        raise CleaningConfigError("Columns must be given by their names.")
+    if len(set(names)) != len(names):
+        raise CleaningConfigError("Each column can be selected only once.")
+    return names
+
+
+def quoted_names(columns: tuple[str, ...]) -> str:
+    return ", ".join(f'"{name}"' for name in columns)
 
 
 def resolve_columns(data: pd.DataFrame, names: Sequence[str]) -> tuple[int, ...]:
