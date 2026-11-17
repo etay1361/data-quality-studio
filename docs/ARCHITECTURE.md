@@ -480,6 +480,10 @@ Operations live in `core/cleaning/` and implement `CleaningOperation` as frozen 
 | `TrimWhitespace` | `text.py` | `columns`; `collapse_spaces`. |
 | `ChangeCase` | `text.py` | `columns`; `case`: `lower`, `upper`. |
 | `ReplaceValues` | `replace.py` | `columns`; `find`; `replacement` (`None` makes the cell missing); `match`: `whole_value` (exact, by type) or `within_text` (literal substring, text cells only). |
+| `RenameColumns` | `columns.py` | `renames`: current name to new name (swaps allowed; no resulting duplicate names). |
+| `DeleteColumns` | `columns.py` | `columns`; at least one column must remain. |
+| `RoundValues` | `numeric.py` | `columns`; `decimals` (-18 to 15). Ties half away from zero, on the decimal value. |
+| `ScaleValues` | `numeric.py` | `columns`; `operation`: `multiply`, `divide`; `factor` (finite, not 0). |
 | `ConvertType` | `conversion.py` | `columns`; `target`: `integer` (`Int64`), `decimal` (`float64`), `boolean` (`boolean`), `datetime` (`datetime64[us]`), `text` (`str`); `date_format` and `timezone` for `datetime`. |
 
 Shared helpers are in `support.py`:
@@ -516,6 +520,9 @@ PRODUCT_SPEC.md, section 7, lists the user-facing rules.
 - Type conversion accepts one date format per column. It does not read text with time-zone offsets, two-digit years, or month names. Number text with separators, currency, or percent signs must be cleaned by value replacement first.
 - A conversion's `cells_changed` counts every non-missing cell of a converted column, because each value changes type. Text actions count only cells whose text changed.
 - Changing case can merge values that differed only in case; Quality's Inconsistent Text check reports such variants beforehand.
+- Columns that share a name cannot be selected by any action, so they cannot be renamed or deleted individually. Import does not create such columns.
+- Numeric actions compute exactly in decimal arithmetic on each value's shortest decimal form. Decimal columns store the nearest float. Approximations are reported in the resolved settings (`approximated`, `approximation_examples`, `warnings`); results below the type's smallest normal value or above its largest value are refused. Clipping and outlier handling are not implemented, and outliers remain Quality Review findings.
+- Preview warnings are carried in the resolved settings (`warnings`), so they are verified at Apply and kept in the history; there is no separate warnings field in `CleaningPreview`.
 
 ## 8. Analysis Workspace Architecture
 

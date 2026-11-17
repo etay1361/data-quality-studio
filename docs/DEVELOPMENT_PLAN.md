@@ -152,7 +152,8 @@ As of November 15, 2026:
 - **Phase 4 — Cleaning & State:** in progress.
   - Milestone 1 — Cleaning Foundation: completed in six reviewed steps (contracts, snapshots and memory accounting, history, pipeline, dataset and state integration, final audit), approved, and committed (`feat: complete phase 4 cleaning foundation`). It provides no cleaning action or page by itself. Operation contract, isolated execution, previews with full-result fingerprints, verified atomic Apply, snapshot history with Restore, Reset, and released restore points, history limits, monotonic Cleaned versions, and freshness of Profiling and Quality results (ARCHITECTURE.md, section 7).
   - Milestone 2 — Missing Values & Duplicates: completed, approved, and committed (`feat: implement cleaning missing values and duplicates`). Fill with a fixed value, the mean, median, or mode, or by forward or backward fill; dropping rows with missing values; and exact duplicate-row removal (keep first). Type-preserving and exact, with deterministic results and recorded settings (ARCHITECTURE.md, section 7.6; PRODUCT_SPEC.md, section 7). No Cleaning page yet.
-  - Milestone 3 — Text Cleaning & Data Types: implemented, awaiting review. Trimming (optionally collapsing repeated spaces), lower and upper case, whole-value and literal within-text replacement (including replacing with a missing value), and all-or-nothing conversion to Integer, Decimal, Boolean, Date/time (explicit or unambiguous format, optional time zone), and Text, using Import's and Profiling's parsing rules (ARCHITECTURE.md, section 7.6; PRODUCT_SPEC.md, section 7). No Cleaning page yet.
+  - Milestone 3 — Text Cleaning & Data Types: completed, approved, and committed (`feat: implement text cleaning and type conversion`). Trimming (optionally collapsing repeated spaces), lower and upper case, whole-value and literal within-text replacement (including replacing with a missing value), and all-or-nothing conversion to Integer, Decimal, Boolean, Date/time (explicit or unambiguous format, optional time zone), and Text, using Import's and Profiling's parsing rules (ARCHITECTURE.md, section 7.6; PRODUCT_SPEC.md, section 7). No Cleaning page yet.
+  - Milestone 4 — Numeric Cleaning & Columns: implemented, awaiting review. Column renaming and deletion, plus the approved numeric rounding (ties half away from zero, on the decimal value) and scaling (exact; integer results must be whole; decimal approximations are warned about in the preview; overflow and precision loss below the normal range are refused). With Milestone 4, every operation listed in task 4.1 has a backend implementation; the Cleaning page (task 4.5) remains.
 
 ## 4. Phase 2 — Import: First Vertical Slice
 
@@ -327,6 +328,7 @@ Implement:
 - Value replacement.
 - Column renaming.
 - Column deletion.
+- Numeric rounding and scaling (approved during Milestone 4).
 
 **4.2 — Cleaning Specifications**
 

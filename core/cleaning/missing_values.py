@@ -57,6 +57,7 @@ from core.cleaning.values import (
     check_same_type,
     check_scalar_value,
     compatible_value,
+    is_numeric_column,
     is_text_dtype,
     show_value,
     written_exactly,
@@ -148,7 +149,7 @@ class FillMissing:
     def _check_compatible(self, column: pd.Series, name: str) -> None:
         if self.method is FillMethod.VALUE:
             compatible_value(column, self.value, name)
-        elif self.method in (FillMethod.MEAN, FillMethod.MEDIAN) and not _is_numeric(column):
+        elif self.method in (FillMethod.MEAN, FillMethod.MEDIAN) and not is_numeric_column(column):
             raise CleaningOperationError(
                 f'The {self.method} needs numbers, but column "{name}" holds '
                 f"{_kind_name(column)} values. Use a fixed value or the mode instead."
@@ -246,16 +247,6 @@ def _whole_number(statistic: Fraction, method: FillMethod, name: str) -> int:
 
 
 # --- Helpers -------------------------------------------------------------------------
-
-
-def _is_numeric(column: pd.Series) -> bool:
-    dtype = column.dtype
-    return (
-        pd.api.types.is_numeric_dtype(dtype)
-        and not pd.api.types.is_bool_dtype(dtype)
-        and not pd.api.types.is_complex_dtype(dtype)
-        and not is_object(column)
-    )
 
 
 def _kind_name(column: pd.Series) -> str:

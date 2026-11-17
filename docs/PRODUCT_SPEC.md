@@ -367,6 +367,8 @@ Known limitations:
 - Value replacement.
 - Column renaming.
 - Column deletion.
+- Numeric rounding.
+- Numeric scaling (multiply or divide by a factor).
 
 A data-type conversion can be started from a Profiling recommendation, with the column and the conversion preselected.
 
@@ -422,6 +424,28 @@ A column can be converted to Integer, Decimal, Boolean, Date/time, or Text. Conv
 - **Text:** every value is written as text: numbers in their shortest exact form, Booleans as `True`/`False`, and dates as `YYYY-MM-DD`, or ISO 8601 with a time of day where any value has one.
 - Number text is read as Profiling reads it (surrounding spaces are ignored). Values with a leading zero (`007`) are codes and are not converted. Thousands separators, currency signs, and percent signs are not numbers. Use value replacement to clean them first.
 - A column that already has the target type is left unchanged. That is a no-op, and no step is added.
+
+### Rounding and Scaling Numbers
+
+Rules (approved and implemented in Phase 4, Milestone 4). Both actions change the stored values, not only how they are shown. They apply to integer and decimal columns only, not to True/False values. Missing values stay missing, and a column keeps its type.
+
+- **Rounding:** rounds to a number of decimal places from -18 to 15. Zero gives whole numbers, and -2 gives hundreds. Ties go half away from zero: 2.5 becomes 3, -2.5 becomes -3, and 0.125 becomes 0.13 to two places. Rounding uses the number as it is written: 2.675 to two places is 2.68. Integer columns are already whole, so rounding them to zero or more places changes nothing. The preview states how many values change, with examples, and warns that the removed digits are lost unless an earlier step is restored.
+- **Scaling:** multiplies or divides by a number other than zero. Factors that are not finite numbers are refused. Zero is refused for multiplication too, because it would erase every value. The calculation is exact.
+  - **Integer columns:** every result must be a whole number within the column's range, otherwise the action is refused. A fraction is never cut off and never turns the column into decimals.
+  - **Decimal columns:** results are stored as the nearest value the column can hold: about 15 to 16 significant digits for 64-bit decimals, about 6 to 7 for 32-bit decimals. The warning states the precision of the column's own type. When a result cannot be stored exactly, for example dividing by 3, the preview warns and shows how many values are affected, with examples of the exact and stored values. The step records the same warning.
+- **Refused:** a result that is too large for the column, or so close to zero that it would lose its precision or become 0. Infinite values cannot be scaled.
+- A result of zero is stored as 0, never as -0.
+- Clipping, automatic outlier handling, and other numeric transformations are not available.
+
+### Renaming and Deleting Columns
+
+Rules (implemented in Phase 4, Milestone 4):
+
+- Several columns can be renamed in one step, and two columns can swap names. A new name must be non-empty text without spaces at its start or end. Names are compared exactly, so case and spaces count. A new name cannot be used twice, and it cannot repeat the name of a column that remains. Renaming never creates duplicate column names.
+- Deleting removes the selected columns. The other columns keep their order and values. A dataset keeps at least one column.
+- A column is chosen by its name. When several columns share a name, the choice is ambiguous and is refused.
+- Neither action changes a value or a row.
+- Custom quality rules refer to columns by name. After a column is renamed or deleted, its rules are Invalid ("column not found") and are never redirected to another column. Reverting to an earlier step brings the column, and the rules' validity, back.
 
 ### Cleaning Workflow
 

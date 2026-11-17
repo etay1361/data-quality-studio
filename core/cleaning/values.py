@@ -212,6 +212,17 @@ def _is_number(value: object) -> bool:
     )
 
 
+def is_numeric_column(column: pd.Series) -> bool:
+    """Numeric and not Boolean, complex, or object (the columns arithmetic applies to)."""
+    dtype = column.dtype
+    return (
+        pd.api.types.is_numeric_dtype(dtype)
+        and not pd.api.types.is_bool_dtype(dtype)
+        and not pd.api.types.is_complex_dtype(dtype)
+        and not is_object(column)
+    )
+
+
 def is_text_dtype(dtype) -> bool:
     if isinstance(dtype, pd.StringDtype):
         return True
