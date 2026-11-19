@@ -457,6 +457,16 @@ The preview must show relevant before-and-after information and quality impact.
 
 Previewing an operation must never mutate the active dataset.
 
+On the Cleaning page (implemented in Phase 4, Milestone 5):
+
+- Actions are grouped as Missing values, Duplicates, Text, Values and types, Numbers, and Columns. Only the selected action's settings are shown, and column lists offer the columns that suit the action. The data is still checked when previewing.
+- Typed values are read by the type of the selected columns: the number 1 in a numeric column, the text 1 in a text column, dates as YYYY-MM-DD (in the column's time zone, if it has one). Numbers are typed with digits, an optional sign, and a point; separators and symbols are refused.
+- The preview names the action and states what it changes: rows removed, columns renamed, removed, or added, and values changed or made missing. It shows up to 25 affected rows before and after, every warning (rounding, values that cannot be stored exactly, with examples), and the settings used.
+- In the before and after rows, the columns the action affects are shaded in a subtle blue and marked in their header (a renamed column under its old name before and its new name after; deleted columns before only), and cells whose value changes are shaded a little more strongly. Actions that only remove rows shade the removed rows instead of any column.
+- Apply applies exactly the previewed action. When the settings of the previewed action change, the preview is recomputed at once with the new settings; when another action is chosen, the settings are incomplete, or the data changes, the preview is discarded and the user previews again. An action that would change nothing cannot be applied. After applying, the preview is gone, so an action is never applied twice.
+- After applying, a read-only Last applied action panel (the action, the Cleaned version it created, its changes, warnings, and before and after rows) appears where the preview was, with the success message directly below it. The message shows once; the panel stays until a new preview is made or the Cleaned data changes in another way.
+- Not yet shown in the preview: the action's quality impact (planned with the Original versus Cleaned quality comparison, task 4.5).
+
 ### Applied Steps
 
 Maintain an ordered cleaning history.

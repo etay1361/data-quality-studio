@@ -38,14 +38,24 @@ SEMANTIC_COLORS: Final = MappingProxyType(
 # light text stays readable on the dark surface. Used for table highlights that are
 # always paired with a text marker (never colour alone).
 HIGHLIGHT_ALPHA: Final = 0.16
-HIGHLIGHT_BACKGROUNDS: Final = MappingProxyType(
-    {
-        name: "rgba({}, {}, {}, {})".format(
-            *(int(value[index : index + 2], 16) for index in (1, 3, 5)), HIGHLIGHT_ALPHA
-        )
-        for name, value in SEMANTIC_COLORS.items()
-    }
-)
+# A stronger tint of the same colour, for the few cells that matter most inside an
+# already tinted area (for example the changed cells of a highlighted column).
+EMPHASIS_ALPHA: Final = 0.32
+
+
+def _tints(alpha: float) -> MappingProxyType:
+    return MappingProxyType(
+        {
+            name: "rgba({}, {}, {}, {})".format(
+                *(int(value[index : index + 2], 16) for index in (1, 3, 5)), alpha
+            )
+            for name, value in SEMANTIC_COLORS.items()
+        }
+    )
+
+
+HIGHLIGHT_BACKGROUNDS: Final = _tints(HIGHLIGHT_ALPHA)
+EMPHASIS_BACKGROUNDS: Final = _tints(EMPHASIS_ALPHA)
 
 # Categorical chart palette in fixed slot order (DESIGN_SYSTEM.md, section 9).
 CHART_PALETTE: Final = (

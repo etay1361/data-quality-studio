@@ -234,7 +234,7 @@ The presentation layer handles:
 
 `views/` contains page-specific presentation logic.
 
-`ui/` contains reusable presentation components and styling. `ui/charts.py` holds the shared Plotly styling; `ui/profiling.py` and `ui/quality.py` hold the presentation pieces of those pages.
+`ui/` contains reusable presentation components and styling. `ui/charts.py` holds the shared Plotly styling; `ui/profiling.py`, `ui/quality.py`, and `ui/cleaning.py` hold the presentation pieces of those pages.
 
 Page modules may call pure `core/` functions for read-only previews and calculations, but managed state mutations must go through the appropriate `state/` managers.
 
@@ -504,7 +504,17 @@ A fill never changes a column's dtype or the value it writes:
 
 PRODUCT_SPEC.md, section 7, lists the user-facing rules.
 
-### 7.7 Known Limitations
+### 7.7 Cleaning Page
+
+`views/cleaning_page.py` runs Configure → Preview → Apply. The page helper `views/cleaning_builder.py` turns the selected action and settings into a frozen operation without changing anything. Settings are invalid while incomplete; configuration errors are shown inline. Preview and Apply go through `state.cleaning_manager`, and `ui/cleaning.py` displays the preview. No transformation logic lives in the page.
+
+A stored preview is shown only while `preview.operation` equals the operation built from the current settings (operations are frozen dataclasses) and the preview is current. When only the settings of the same action changed, the page recomputes the preview in that same rerun, so the rerun caused by leaving a field never collapses the preview area under the pointer and loses the Preview click; otherwise the preview is discarded. The Apply button is keyed by the preview's ID and applies the stored preview only if it is still the same preview. Manager operations discard the preview after applying, so reruns and repeated clicks cannot apply it twice.
+
+After an Apply, the page keeps an `AppliedResult` (the applied preview with its small samples, the dataset ID, step ID, and version created) under a dataset-scoped key, and shows it read-only where the preview was, followed by the one-time success message. It is shown only while that step is still the current step of the same dataset at the same Cleaned version, so another Apply, a Restore, a Reset, or a new dataset hides it; a new preview replaces it.
+
+`ui/cleaning.py` highlights the samples with a pandas Styler: affected columns get `HIGHLIGHT_BACKGROUNDS["info"]` (the theme blue at the usual highlight opacity), changed cells `EMPHASIS_BACKGROUNDS["info"]` (the same blue, stronger), and affected column headers a mark through `column_config`, because `st.dataframe` cannot shade headers. Samples with repeated row or column labels are shown unshaded.
+
+### 7.8 Known Limitations
 
 - The memory limit is an estimate of retained snapshot memory, not of process memory.
 - Isolation does not extend to private pandas internals.

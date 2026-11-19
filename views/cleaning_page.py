@@ -1,36 +1,271 @@
-"""Cleaning page (PRODUCT_SPEC.md, section 7). Functionality arrives in Phase 4."""
+"""Cleaning page (PRODUCT_SPEC.md, section 7): configure, preview, and apply one action.
 
+Configure → Preview → Apply. The builder (``views.cleaning_builder``) turns the chosen
+settings into an operation without changing anything. Preview runs it through the
+cleaning pipeline (``state.cleaning_manager.create_preview``) and shows what it would
+change. Apply commits exactly that preview, atomically, after the manager checks that
+the data has not changed since and that recomputing gives the previewed result.
+
+A preview is shown only while it still describes the current settings and the current
+Cleaned data. When the settings of the previewed action change, the preview is
+recomputed with the new settings in the same rerun (one Preview click is never needed
+twice, and the old preview is replaced before anything could apply it). When another
+action is chosen, the settings become incomplete, or the data changes (another action
+applied, a dataset replaced), the preview is discarded and the user previews again. The
+Apply button is tied to one preview: after applying, the preview is gone, so a repeated
+click cannot apply anything twice. An action that would change nothing cannot be applied.
+
+After an Apply, a read-only "Last applied action" panel is shown where the preview
+was, followed by the success message. The panel keeps only the applied preview (its small
+samples, never the dataset) with the step and version it created, under a
+dataset-scoped key, and is shown only while that step is still the current Cleaned
+data of the same dataset; a new preview replaces it.
+"""
+
+import logging
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Final
 
 import streamlit as st
 
-from state import session_manager
+from core.common.cleaning_types import CleaningOperation, CleaningPreview
+from core.common.data_types import DatasetSource
+from core.common.exceptions import (
+    CleaningError,
+    CleaningLimitError,
+    PreviewMismatchError,
+    StalePreviewError,
+)
+from state import cleaning_manager, dataset_manager, session_manager
+from ui import cleaning as cleaning_ui
 from ui import components
+from views import cleaning_builder
 
 TITLE: Final = "Cleaning"
 ICON: Final = ":material/cleaning_services:"
 URL_PATH: Final = "cleaning"
 DESCRIPTION: Final = "Apply controlled, reversible cleaning operations to the Cleaned dataset."
+FLASH_KEY: Final = "cleaning.flash"
+LAST_APPLIED_KEY: Final = session_manager.dataset_scoped_key("cleaning.last_applied")
 
-PLANNED_CAPABILITIES: Final = (
-    "Missing-value handling, duplicate removal, text trimming and case normalization, "
-    "type conversion, value replacement, and column renaming or deletion.",
-    "A Configure → Validate → Preview → Confirm & Apply workflow for every operation.",
-    "An applied-step history with confirmed revert and reset.",
-    "The Original dataset always remains unchanged.",
-)
+logger = logging.getLogger(__name__)
+
+
+class PreviewStatus(StrEnum):
+    NONE = "none"
+    READY = "ready"
+    NO_CHANGE = "no change"
+    SETTINGS_CHANGED = "settings changed"
+    STALE = "stale"
+
+
+@dataclass(frozen=True)
+class AppliedResult:
+    """What the last Apply committed: the applied preview and the step it created."""
+
+    preview: CleaningPreview
+    dataset_id: str
+    step_id: str
+    version: int
+
+
+def preview_status(
+    preview: CleaningPreview | None, operation: CleaningOperation | None, is_current: bool
+) -> PreviewStatus:
+    """Whether the stored preview may be shown and applied for the current settings."""
+    if preview is None:
+        return PreviewStatus.NONE
+    if operation is None or preview.operation != operation:
+        return PreviewStatus.SETTINGS_CHANGED
+    if not is_current:
+        return PreviewStatus.STALE
+    if not preview.changes_data:
+        return PreviewStatus.NO_CHANGE
+    return PreviewStatus.READY
 
 
 def render() -> None:
     components.page_header(TITLE, DESCRIPTION)
-    if not session_manager.has_active_dataset(st.session_state):
+    store = st.session_state
+    if not session_manager.has_active_dataset(store):
         components.dataset_required(TITLE)
-    components.not_yet_available(
-        feature="Data cleaning",
-        phase=4,
-        explanation="Cleaning operations and the cleaning history are scheduled for Phase 4.",
+        return
+    try:
+        history = cleaning_manager.get_history(store)
+    except CleaningError as exc:
+        st.error(components.literal(str(exc)), icon=":material/error:")
+        return
+    steps = len(history) - 1
+    cleaned = dataset_manager.get_source(store, DatasetSource.CLEANED)
+    components.source_caption(cleaned.label, len(cleaned.data), len(cleaned.data.columns))
+    st.caption(
+        f"{steps:,} applied {'step' if steps == 1 else 'steps'}. Actions change the Cleaned "
+        "dataset only; the Original data is never changed."
     )
-    components.planned_capabilities(PLANNED_CAPABILITIES)
+    with st.container(border=True):
+        st.markdown("**New action**")
+        operation = cleaning_builder.render(cleaned.data)
+        clicked = st.button(
+            "Preview",
+            icon=":material/visibility:",
+            key="cleaning.preview",
+            disabled=operation is None,
+            help="Shows what the action would change. Nothing changes until you apply it.",
+        )
+    if operation is not None and (clicked or _settings_changed(operation)):
+        _preview(operation)
+    shown = _render_preview(operation, cleaned.version)
+    if not shown:
+        _render_last_applied(history)
+    _render_flash()  # below the result, at the end of the workflow
+
+
+def _settings_changed(operation: CleaningOperation) -> bool:
+    """Whether a preview of the same action exists with other settings than these."""
+    stored = cleaning_manager.get_preview(st.session_state)
+    return (
+        stored is not None
+        and stored.operation != operation
+        and stored.operation.operation_type == operation.operation_type
+    )
+
+
+def _preview(operation: CleaningOperation) -> None:
+    """Preview ``operation``, replacing any earlier preview (also when this one fails)."""
+    store = st.session_state
+    try:
+        cleaning_manager.create_preview(store, operation)
+    except CleaningError as exc:
+        cleaning_manager.discard_preview(store)
+        st.error(components.literal(str(exc)), icon=":material/error:")
+        return
+    except Exception:  # an unexpected failure must not crash the page
+        cleaning_manager.discard_preview(store)
+        logger.exception("Cleaning preview failed for %s", operation.describe())
+        st.error(
+            "The preview failed because of an unexpected error. The data was not changed.",
+            icon=":material/error:",
+        )
+        return
+    store.pop(LAST_APPLIED_KEY, None)  # the new preview takes its place
+
+
+def _render_preview(operation: CleaningOperation | None, version: int) -> bool:
+    """Show the stored preview if it is still valid; whether a preview area was shown."""
+    store = st.session_state
+    preview = cleaning_manager.get_preview(store)
+    current = preview is not None and cleaning_manager.is_preview_current(store, preview)
+    status = preview_status(preview, operation, current)
+    if status is PreviewStatus.NONE:
+        return False
+    if status is PreviewStatus.SETTINGS_CHANGED:
+        cleaning_manager.discard_preview(store)
+        st.info(
+            "The settings changed since the last preview. Preview again to see what they change.",
+            icon=":material/edit:",
+        )
+        return True
+    if status is PreviewStatus.STALE:
+        cleaning_manager.discard_preview(store)
+        st.warning(
+            "The data changed since this preview, so it can no longer be applied. Preview again.",
+            icon=":material/update:",
+        )
+        return True
+    with st.container(border=True):
+        cleaning_ui.preview_panel(preview)
+        if status is PreviewStatus.NO_CHANGE:
+            return True
+        st.caption(
+            f"Applying creates Cleaned version {version + 1}. The Original data never changes."
+        )
+        if st.button(
+            "Apply",
+            type="primary",
+            icon=":material/check:",
+            key=f"cleaning.apply.{preview.preview_id}",
+        ):
+            _apply(preview)
+    return True
+
+
+def _render_last_applied(history) -> None:
+    """The read-only result of the last Apply, while its step is still the current one."""
+    store = st.session_state
+    result = store.get(LAST_APPLIED_KEY)
+    if result is None or not is_last_applied_current(store, result, history):
+        store.pop(LAST_APPLIED_KEY, None)
+        st.caption("Preview an action to see what it changes before applying it.")
+        return
+    with st.container(border=True):
+        st.markdown("**Last applied action** · :material/check_circle: Committed")
+        st.caption(
+            f"Already applied: this created Cleaned version {result.version:,}. Nothing "
+            "here can be applied again; preview a new action to make another change."
+        )
+        cleaning_ui.preview_panel(result.preview, applied=True)
+
+
+def is_last_applied_current(store, result: AppliedResult, history) -> bool:
+    """Whether ``result`` still describes the current Cleaned data of the active dataset."""
+    metadata = dataset_manager.get_metadata(store)
+    current = next((entry for entry in history if entry.is_current), None)
+    return (
+        metadata is not None
+        and metadata.dataset_id == result.dataset_id
+        and current is not None
+        and current.step_id == result.step_id
+        and dataset_manager.get_versions(store).cleaned == result.version
+    )
+
+
+def _apply(preview: CleaningPreview) -> None:
+    store = st.session_state
+    stored = cleaning_manager.get_preview(store)
+    if stored is None or stored.preview_id != preview.preview_id:
+        st.info("This preview was already applied or replaced.", icon=":material/info:")
+        return
+    try:
+        outcome = cleaning_manager.apply_preview(store, stored)
+    except StalePreviewError:
+        st.warning(
+            "The data changed since this preview, so it was not applied. Preview again.",
+            icon=":material/update:",
+        )
+        return
+    except (PreviewMismatchError, CleaningLimitError, CleaningError) as exc:
+        st.error(components.literal(str(exc)), icon=":material/error:")
+        return
+    description = stored.operation.describe()
+    if outcome.data_changed:
+        store[LAST_APPLIED_KEY] = AppliedResult(
+            preview=stored,
+            dataset_id=stored.dataset_id,
+            step_id=outcome.step_id,
+            version=outcome.version,
+        )
+        _flash(f"Applied: {description}. The Cleaned data is now version {outcome.version}.")
+    else:
+        store.pop(LAST_APPLIED_KEY, None)
+        _flash(f"Nothing changed: {description}.", success=False)
+    st.rerun()
+
+
+def _flash(message: str, *, success: bool = True) -> None:
+    st.session_state[FLASH_KEY] = (message, success)
+
+
+def _render_flash() -> None:
+    """Show the message of the Apply just made, once, below its result."""
+    flash = st.session_state.pop(FLASH_KEY, None)
+    if not flash:
+        return
+    message, success = flash
+    if success:
+        st.success(components.literal(message), icon=":material/check_circle:")
+    else:
+        st.info(components.literal(message), icon=":material/info:")
 
 
 if __name__ == "__main__":

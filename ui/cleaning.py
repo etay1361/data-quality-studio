@@ -1,0 +1,261 @@
+"""Presentation pieces of the Cleaning page (PRODUCT_SPEC.md, section 7).
+
+Everything here displays a ``CleaningPreview`` computed by the cleaning pipeline; nothing
+transforms data. Column names and values come from user files, so text is shown with
+``components.literal`` or in dataframes, never interpolated into Markdown.
+"""
+
+from collections.abc import Collection, Mapping
+from typing import Final
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+from core.common.cleaning_types import ChangeSummary, CleaningPreview
+from ui import components
+from ui.quality_rules import natural_text
+from ui.styles import EMPHASIS_BACKGROUNDS, HIGHLIGHT_BACKGROUNDS
+
+SAMPLE_HEIGHT: Final = 300  # pixels: about ten rows, the rest scrolls
+_HIDDEN_SETTINGS: Final = frozenset({"warnings", "approximation_examples", "examples"})
+
+# Affected columns and rows are shaded with the theme's blue (the info colour), at the
+# same subtle opacity as every other table highlight; cells whose values change get a
+# stronger tint of the same blue. The header cannot be shaded in ``st.dataframe``, so
+# affected columns are also marked in their header (never colour alone).
+AFFECTED_MARK: Final = "✎"
+AFFECTED_BACKGROUND: Final = f"background-color: {HIGHLIGHT_BACKGROUNDS['info']}"
+CHANGED_BACKGROUND: Final = f"background-color: {EMPHASIS_BACKGROUNDS['info']}"
+# Actions that only remove whole rows: their columns are checked, never changed.
+ROW_REMOVAL_TYPES: Final = frozenset({"drop_missing_rows", "remove_duplicate_rows"})
+
+
+def change_lines(summary: ChangeSummary, changes_data: bool) -> list[str]:
+    """Plain sentences saying what the action changes (rows, columns, values)."""
+    if not changes_data:
+        return ["Nothing changes: the current data already looks like this."]
+    lines = []
+    if summary.rows_removed:
+        lines.append(
+            f"Removes {summary.rows_removed:,} of {summary.rows_before:,} "
+            f"{_plural(summary.rows_before, 'row')}; {summary.rows_after:,} remain."
+        )
+    removed, added = summary.columns_removed, summary.columns_added
+    if removed and added and len(removed) == len(added):
+        pairs = ", ".join(f"{old} → {new}" for old, new in zip(removed, added, strict=True))
+        lines.append(f"Renames {_plural(len(removed), 'column')}: {pairs}.")
+    else:
+        if removed:
+            lines.append(f"Removes {_plural(len(removed), 'column')}: {', '.join(removed)}.")
+        if added:
+            lines.append(f"Adds {_plural(len(added), 'column')}: {', '.join(added)}.")
+    if summary.cells_changed:
+        text = f"Changes {summary.cells_changed:,} {_plural(summary.cells_changed, 'value')}"
+        if summary.cells_set_missing:
+            text += f" ({summary.cells_set_missing:,} become missing)"
+        lines.append(text + ".")
+    if not lines:
+        lines.append(
+            "Changes how values are stored (for example their type), not which values there are."
+        )
+    return lines
+
+
+def settings_frame(params: Mapping[str, object]) -> pd.DataFrame:
+    """The resolved settings as a two-column table of text (one row per setting)."""
+    rows = [
+        (str(name), _setting_text(value))
+        for name, value in params.items()
+        if name not in _HIDDEN_SETTINGS
+    ]
+    return pd.DataFrame(rows, columns=["Setting", "Value"])
+
+
+def approximation_frame(params: Mapping[str, object]) -> pd.DataFrame | None:
+    """Examples of values that cannot be stored exactly, or None when there are none."""
+    rows = [
+        (str(column), _setting_text(before), exact, _setting_text(stored))
+        for column, examples in dict(params.get("approximation_examples", {})).items()
+        for before, exact, stored in examples
+    ]
+    if not rows:
+        return None
+    return pd.DataFrame(rows, columns=["Column", "Before", "Exact result", "Stored as"])
+
+
+def affected_columns(preview: CleaningPreview) -> tuple[frozenset[str], frozenset[str]]:
+    """Names of the columns the action affects, in the Before and the After sample.
+
+    Targeted columns that exist on each side, plus removed columns (Before) and added
+    columns (After): a rename marks the old name before and the new name after, a
+    deletion marks the deleted columns before. Actions that only remove rows mark no
+    column, since none of their columns change.
+    """
+    if preview.operation.operation_type in ROW_REMOVAL_TYPES:
+        return frozenset(), frozenset()
+    summary, targeted = preview.summary, set(preview.operation.columns)
+    before = (targeted & set(summary.columns_before)) | set(summary.columns_removed)
+    after = (targeted & set(summary.columns_after)) | set(summary.columns_added)
+    return frozenset(before), frozenset(after)
+
+
+def removed_rows(before: pd.DataFrame | None, after: pd.DataFrame | None) -> pd.Index:
+    """Row labels shown in ``before`` but no longer in ``after`` (empty when unclear)."""
+    if before is None or after is None or not before.index.is_unique:
+        return pd.Index([])
+    return before.index[~before.index.isin(after.index)]
+
+
+def sample_styles(
+    sample: pd.DataFrame,
+    columns: Collection[str],
+    other: pd.DataFrame | None,
+    rows: Collection[object] = (),
+) -> np.ndarray:
+    """CSS for each cell of ``sample``, by position.
+
+    Cells of ``columns`` (matched by name) and of the row labels ``rows`` get the
+    affected tint; cells of ``columns`` whose value differs from the same row and
+    column of ``other`` (the sample on the other side) get the stronger tint.
+    """
+    styles = np.full(sample.shape, "", dtype=object)
+    rows = set(rows)
+    for row, label in enumerate(sample.index):
+        if label in rows:
+            styles[row, :] = AFFECTED_BACKGROUND
+    for position, name in enumerate(sample.columns):
+        if str(name) not in columns:
+            continue
+        styles[:, position] = AFFECTED_BACKGROUND
+        if other is not None:
+            styles[_changed(sample.iloc[:, position], other, name), position] = CHANGED_BACKGROUND
+    return styles
+
+
+def styled_sample(
+    sample: pd.DataFrame,
+    columns: Collection[str],
+    other: pd.DataFrame | None,
+    rows: Collection[object] = (),
+):
+    """``sample`` ready for ``st.dataframe``: shaded and marked, and its column settings.
+
+    Only presentation changes; ``sample`` itself is not modified. Samples whose row or
+    column labels repeat cannot be styled cell by cell and are shown unshaded.
+    """
+    shown = components.display_frame(sample)
+    if not (sample.index.is_unique and sample.columns.is_unique):
+        return shown, {}
+    styles = sample_styles(sample, columns, other, rows)
+    styled = shown.style.apply(
+        lambda part: pd.DataFrame(styles, index=part.index, columns=part.columns), axis=None
+    ).format(natural_text)
+    config = {
+        str(name): st.column_config.Column(
+            label=f"{AFFECTED_MARK} {name}",
+            help=f"Affected by this action ({name}). Its cells are shaded; cells whose "
+            "value changes are shaded more strongly.",
+        )
+        for name in sample.columns
+        if str(name) in columns
+    }
+    return styled, config
+
+
+def preview_panel(preview: CleaningPreview, *, applied: bool = False) -> None:
+    """Show what the action does: a pending preview, or (``applied``) a committed one.
+
+    Read-only either way: nothing here changes data or offers to apply anything.
+    """
+    title = "Applied" if applied else "Preview"
+    st.markdown(f"**{title}:** {components.literal(preview.operation.describe())}")
+    for line in change_lines(preview.summary, preview.changes_data):
+        st.markdown(f"- {components.literal(line)}")
+    if not preview.changes_data and not applied:
+        st.info(
+            "Applying this action would change nothing, so it adds no step and the Cleaned "
+            "version stays the same.",
+            icon=":material/info:",
+        )
+    for warning in preview.resolved_params.get("warnings", ()):
+        st.warning(components.literal(warning), icon=":material/warning:")
+    approximations = approximation_frame(preview.resolved_params)
+    if approximations is not None:
+        st.caption("Examples of values stored as the nearest value the column can hold")
+        st.dataframe(approximations, hide_index=True, width="stretch")
+    if preview.sample_before is not None or preview.sample_after is not None:
+        _samples(preview)
+    with st.expander("Settings used"):
+        st.dataframe(settings_frame(preview.resolved_params), hide_index=True, width="stretch")
+
+
+def _samples(preview: CleaningPreview) -> None:
+    sample_before, sample_after = preview.sample_before, preview.sample_after
+    columns_before, columns_after = affected_columns(preview)
+    removed = pd.Index([])
+    if preview.operation.operation_type in ROW_REMOVAL_TYPES:
+        removed = removed_rows(sample_before, sample_after)
+    before, after = st.columns(2)
+    _sample(before, "Before", sample_before, columns_before, sample_after, removed)
+    _sample(after, "After", sample_after, columns_after, sample_before)
+    notes = [
+        "At most 25 rows are shown, with their row labels: rows the action changes or "
+        "removes first. Removed rows appear only before."
+    ]
+    if columns_before or columns_after:
+        notes.append(
+            f"Columns the action affects are marked {AFFECTED_MARK} and shaded blue; "
+            "cells whose value changes are shaded more strongly."
+        )
+    if len(removed):
+        notes.append("Shaded rows are the ones removed.")
+    st.caption(" ".join(notes))
+
+
+def _sample(
+    container,
+    title: str,
+    sample: pd.DataFrame | None,
+    columns: Collection[str],
+    other: pd.DataFrame | None,
+    rows: Collection[object] = (),
+) -> None:
+    container.markdown(f"**{title}**")
+    if sample is None or sample.empty:
+        container.caption("No rows.")
+        return
+    styled, config = styled_sample(sample, columns, other, rows)
+    container.dataframe(styled, column_config=config, height=SAMPLE_HEIGHT, width="stretch")
+
+
+def _changed(column: pd.Series, other: pd.DataFrame, name: object) -> np.ndarray:
+    """Positions in ``column`` whose value differs from ``other``'s same row and column."""
+    changed = np.zeros(len(column), dtype=bool)
+    if name not in other.columns or not other.index.is_unique or not other.columns.is_unique:
+        return changed
+    matched = other.index.get_indexer(column.index)
+    present = matched >= 0
+    left = column[present].astype(object).reset_index(drop=True)
+    right = other[name].iloc[matched[present]].astype(object).reset_index(drop=True)
+    both_missing = np.asarray(left.isna() & right.isna(), dtype=bool)
+    try:
+        equal = np.asarray(left.eq(right).fillna(False), dtype=bool)
+    except (TypeError, ValueError):
+        equal = np.zeros(len(left), dtype=bool)
+    changed[present] = ~(equal | both_missing)
+    return changed
+
+
+def _setting_text(value: object) -> str:
+    if isinstance(value, Mapping):
+        return "; ".join(f"{key}: {_setting_text(item)}" for key, item in value.items()) or "–"
+    if isinstance(value, tuple | list):
+        return ", ".join(_setting_text(item) for item in value) or "–"
+    if value is None:
+        return "–"
+    return str(value)
+
+
+def _plural(count: int, word: str) -> str:
+    return word if count == 1 else f"{word}s"
