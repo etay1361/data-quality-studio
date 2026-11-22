@@ -236,6 +236,8 @@ The presentation layer handles:
 
 `ui/` contains reusable presentation components and styling. `ui/charts.py` holds the shared Plotly styling; `ui/profiling.py`, `ui/quality.py`, and `ui/cleaning.py` hold the presentation pieces of those pages.
 
+`ui/explorer.py` is the Dataset Explorer shared by Import and Cleaning. It never reads session data: a page passes the dataset's label, size, and a row reader (`SourceData.rows`), so only the visible page is read, copied, and rendered. Its pagination state is the first visible row, under a dataset-scoped key; the page is derived from it and clamped, and the page widget's key includes the page size and page count, so no widget value is written by code. Widget keys include the page and the dataset ID, so they never carry over to another dataset. Positions are shown through the table's index (configured as Row, or Row position when the dataset has a Row column), so the dataset's columns are never changed.
+
 Page modules may call pure `core/` functions for read-only previews and calculations, but managed state mutations must go through the appropriate `state/` managers.
 
 ### 4.3 Business Logic Layer — `core/`
@@ -267,6 +269,8 @@ The `state/` package manages:
 - Custom quality rule definitions and quality evaluation results.
 
 Only approved state-management functions should mutate managed session state.
+
+`SourceData` (from `dataset_manager.get_source`) reads Original or Cleaned without exposing the stored frames: `data` is an isolated copy of the whole dataset, `rows(start, stop)` an isolated copy of just those positions (for paging), and `row_count` and `column_count` copy nothing.
 
 The state layer may call core processing functions.
 
@@ -511,6 +515,8 @@ PRODUCT_SPEC.md, section 7, lists the user-facing rules.
 A stored preview is shown only while `preview.operation` equals the operation built from the current settings (operations are frozen dataclasses) and the preview is current. When only the settings of the same action changed, the page recomputes the preview in that same rerun, so the rerun caused by leaving a field never collapses the preview area under the pointer and loses the Preview click; otherwise the preview is discarded. The Apply button is keyed by the preview's ID and applies the stored preview only if it is still the same preview. Manager operations discard the preview after applying, so reruns and repeated clicks cannot apply it twice.
 
 After an Apply, the page keeps an `AppliedResult` (the applied preview with its small samples, the dataset ID, step ID, and version created) under a dataset-scoped key, and shows it read-only where the preview was, followed by the one-time success message. It is shown only while that step is still the current step of the same dataset at the same Cleaned version, so another Apply, a Restore, a Reset, or a new dataset hides it; a new preview replaces it.
+
+The Applied Steps section (`views/cleaning_history.py`, Milestone 6A) is read-only. It reads `cleaning_manager.get_history` and `get_usage`, takes action names from the builder's catalog (`Action` values equal operation types), and renders each step through `ui/cleaning.py` (`step_title`, `step_facts`, `step_details`, reusing `change_lines`, `settings_frame`, and `approximation_frame`). A step shows the version it created; the current Cleaned version comes from the dataset, since a step made current again has a newer one. Expanders are keyed by step ID and whether the step is current, so open states survive reruns and a step that stops being current starts closed.
 
 `ui/cleaning.py` highlights the samples with a pandas Styler: affected columns get `HIGHLIGHT_BACKGROUNDS["info"]` (the theme blue at the usual highlight opacity), changed cells `EMPHASIS_BACKGROUNDS["info"]` (the same blue, stronger), and affected column headers a mark through `column_config`, because `st.dataframe` cannot shade headers. Samples with repeated row or column labels are shown unshaded.
 

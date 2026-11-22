@@ -61,13 +61,13 @@ def format_file_size(size_bytes: int) -> str:
     return f"{size_bytes / (1024 * 1024):,.1f} MB"
 
 
-def format_number(value: float | int | None) -> str:
-    """Format a statistic for display: thousands separators, at most four decimals."""
+def format_number(value: float | int | None, *, decimals: int = 4) -> str:
+    """Format a statistic for display: thousands separators, at most ``decimals`` decimals."""
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return "–"
     if isinstance(value, int) or float(value).is_integer():
         return f"{int(value):,}"
-    return f"{value:,.4f}".rstrip("0").rstrip(".")
+    return f"{value:,.{decimals}f}".rstrip("0").rstrip(".")
 
 
 def display_frame(data: pd.DataFrame) -> pd.DataFrame:

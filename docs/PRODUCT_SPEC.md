@@ -93,6 +93,18 @@ Importing a new dataset establishes:
 
 Replacing the active dataset clears dependent session work after user confirmation.
 
+### Dataset Explorer
+
+The Import and Cleaning pages include a Dataset Explorer: a read-only, collapsible table (open by default) for browsing the actual dataset page by page.
+
+- It states the dataset shown with its version, its total rows and columns, and the rows on screen (for example "Rows 41–50 of 105").
+- Pages hold 5, 10 (the default), 20, 50, or 100 rows, with numbered page buttons and previous and next arrows. Wide tables scroll horizontally.
+- Rows are numbered by position, from 1 and continuously across pages, in a Row column (labelled Row position when the dataset has its own Row column). The dataset's own row labels are not shown.
+- Values are shown as stored: identifiers keep leading zeros, nothing is rounded or converted, and mixed-type columns are shown as text. Cells cannot be edited.
+- On Import it shows the active dataset's Original, below the import workflow, whatever step the workflow is at; with no active dataset it says so. It is separate from the preview of a file being configured.
+- On Cleaning it comes before New action and shows Cleaned (the default) or Original at its current version, so each Apply (and later Restore or Reset) is reflected at once. The page is kept when the data changes or the source is switched, moved to the last page when there are fewer rows, and the first visible row stays on screen when the page size changes.
+- Importing another dataset starts the explorer afresh (first page, Cleaned).
+
 ## 5. Profiling
 
 ### Source Dataset
@@ -478,6 +490,8 @@ Users must be able to:
 - Reset Cleaned to Original.
 
 Revert and reset require confirmation.
+
+On the Cleaning page, the Applied Steps section (Phase 4, Milestone 6A) lists the history, oldest first: the Original data as step 0, then each applied action as a numbered step titled with its action name and columns. A header states the current Cleaned version, the number of applied steps against the limit, and the estimated memory of the restore points. Each step opens to show its description, the Cleaned version it created and when it was applied (UTC), its columns, what it changed, its warnings, and the settings used. The current step is marked Current and open; earlier steps start closed. When the current step got a newer version on becoming current again, both versions are stated. A released step stays listed and is marked as no longer restorable. The section is read-only; Revert and Reset are not yet offered (Milestone 6B).
 
 A failed operation must not partially modify managed data.
 

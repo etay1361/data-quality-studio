@@ -42,9 +42,20 @@ def active(app: AppTest) -> dataset_manager.ManagedDataset | None:
 TYPE_EDITOR_COLUMNS = ["Column", "Read as", "Import as"]
 
 
+def workflow_tables(app: AppTest) -> list:
+    """The import workflow's tables, in order (not the Dataset Explorer's)."""
+    explorer = {
+        id(table)
+        for expander in app.expander
+        if expander.label == "Dataset Explorer"
+        for table in expander.dataframe
+    }
+    return [table for table in app.dataframe if id(table) not in explorer]
+
+
 def preview(app: AppTest) -> pd.DataFrame:
     """The data preview: the first table after the raw rows that is not the type editor."""
-    frames = [frame.value for frame in app.dataframe[1:]]
+    frames = [frame.value for frame in workflow_tables(app)[1:]]
     return next(frame for frame in frames if list(frame.columns) != TYPE_EDITOR_COLUMNS)
 
 
@@ -119,7 +130,7 @@ def test_csv_upload_shows_preview_and_metadata_without_importing(app: AppTest) -
 
 def test_raw_file_rows_are_shown_for_header_selection(app: AppTest) -> None:
     upload(app, "report.csv", b"Sales export\nregion,units\nNorth,4\n")
-    raw = app.dataframe[0].value
+    raw = workflow_tables(app)[0].value
     assert raw.index.tolist() == [1, 2, 3]
     assert raw.iloc[0, 0] == "Sales export"
 

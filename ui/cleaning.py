@@ -5,20 +5,26 @@ transforms data. Column names and values come from user files, so text is shown 
 ``components.literal`` or in dataframes, never interpolated into Markdown.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
+from datetime import UTC
 from typing import Final
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-from core.common.cleaning_types import ChangeSummary, CleaningPreview
+from core.common.cleaning_types import ChangeSummary, CleaningPreview, HistoryEntry
 from ui import components
 from ui.quality_rules import natural_text
 from ui.styles import EMPHASIS_BACKGROUNDS, HIGHLIGHT_BACKGROUNDS
 
 SAMPLE_HEIGHT: Final = 300  # pixels: about ten rows, the rest scrolls
+COLUMN_SUMMARY_LIMIT: Final = 3  # column names in a step's title; the rest are counted
 _HIDDEN_SETTINGS: Final = frozenset({"warnings", "approximation_examples", "examples"})
+# Fill methods whose fill value is calculated (not entered, not an existing value), and
+# the decimals such a value is shown with. The stored value keeps its full precision.
+CALCULATED_FILL_METHODS: Final = frozenset({"mean", "median"})
+STATISTIC_DECIMALS: Final = 2
 
 # Affected columns and rows are shaded with the theme's blue (the info colour), at the
 # same subtle opacity as every other table highlight; cells whose values change get a
@@ -63,13 +69,34 @@ def change_lines(summary: ChangeSummary, changes_data: bool) -> list[str]:
 
 
 def settings_frame(params: Mapping[str, object]) -> pd.DataFrame:
-    """The resolved settings as a two-column table of text (one row per setting)."""
+    """The resolved settings as a two-column table of text (one row per setting).
+
+    Statistics the action calculated itself (a mean or median fill value) are shown
+    with at most ``STATISTIC_DECIMALS`` decimals; everything else, including values the
+    user entered, is shown exactly. Only the text changes, never the settings.
+    """
     rows = [
-        (str(name), _setting_text(value))
+        (str(name), _setting_text(_shown_setting(params, name, value)))
         for name, value in params.items()
         if name not in _HIDDEN_SETTINGS
     ]
     return pd.DataFrame(rows, columns=["Setting", "Value"])
+
+
+def statistic_text(value: object) -> object:
+    """A calculated float as concise text (``21.833333333333332`` -> ``21.83``).
+
+    Other values (integers, Booleans, text, dates, decimals) are returned unchanged.
+    """
+    if isinstance(value, float | np.floating) and np.isfinite(value):
+        return components.format_number(float(value), decimals=STATISTIC_DECIMALS)
+    return value
+
+
+def _shown_setting(params: Mapping[str, object], name: str, value: object) -> object:
+    if name == "fill_values" and params.get("method") in CALCULATED_FILL_METHODS:
+        return {column: statistic_text(fill) for column, fill in dict(value).items()}
+    return value
 
 
 def approximation_frame(params: Mapping[str, object]) -> pd.DataFrame | None:
@@ -245,6 +272,86 @@ def _changed(column: pd.Series, other: pd.DataFrame, name: object) -> np.ndarray
         equal = np.zeros(len(left), dtype=bool)
     changed[present] = ~(equal | both_missing)
     return changed
+
+
+# --- Applied steps (read-only history) -------------------------------------------------
+
+
+def column_summary(columns: Sequence[str]) -> str:
+    """A short list of column names: the first few, then how many more."""
+    shown = ", ".join(columns[:COLUMN_SUMMARY_LIMIT])
+    more = len(columns) - COLUMN_SUMMARY_LIMIT
+    return f"{shown} +{more:,} more" if more > 0 else shown
+
+
+def step_title(entry: HistoryEntry, label: str) -> str:
+    """An expander title such as ``#2 · Fill missing values · city · Current``.
+
+    ``label`` is the action's display name. Column names come from user files, so the
+    title is escaped for Markdown.
+    """
+    if entry.is_initial:
+        parts = ["#0", "Original data"]
+    else:
+        parts = [f"#{entry.index}", label]
+        if entry.columns:
+            parts.append(column_summary(entry.columns))
+        if not entry.is_restorable:
+            parts.append("restore point released")
+    if entry.is_current:
+        parts.append("Current")
+    return components.literal(" · ".join(parts))
+
+
+def step_facts(entry: HistoryEntry, current_version: int) -> list[str]:
+    """When the step was made, the version it created, and whether it is current.
+
+    A step records the Cleaned version its data received when it was created. When the
+    step became current again later (after a Restore or Reset), the current Cleaned
+    version is newer, and both are stated.
+    """
+    stamp = f"{entry.applied_at.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
+    if entry.is_initial:
+        facts = [f"The data as imported: Cleaned version {entry.version:,}, recorded {stamp}."]
+    else:
+        facts = [f"Created Cleaned version {entry.version:,} · applied {stamp}."]
+    if entry.is_current:
+        if current_version == entry.version:
+            facts.append("This is the current Cleaned data.")
+        else:
+            facts.append(
+                f"This is the current Cleaned data, now version {current_version:,}: it got a "
+                f"new version when it became current again after version {entry.version:,}."
+            )
+    return facts
+
+
+def step_details(entry: HistoryEntry, current_version: int) -> None:
+    """The read-only details of one history step (inside its expander)."""
+    st.markdown(components.literal(entry.description))
+    for fact in step_facts(entry, current_version):
+        st.caption(fact)
+    if entry.is_initial:
+        return
+    if not entry.is_restorable:
+        st.info(
+            "This step's restore point was released to free memory, so its data can no "
+            "longer be restored. The step stays listed with what it changed.",
+            icon=":material/history_toggle_off:",
+        )
+    if entry.columns:
+        st.markdown(f"**Columns:** {components.literal(', '.join(entry.columns))}")
+    if entry.summary is not None:
+        for line in change_lines(entry.summary, True):
+            st.markdown(f"- {components.literal(line)}")
+    for warning in entry.resolved_params.get("warnings", ()):
+        st.warning(components.literal(warning), icon=":material/warning:")
+    approximations = approximation_frame(entry.resolved_params)
+    if approximations is not None:
+        st.caption("Examples of values stored as the nearest value the column can hold")
+        st.dataframe(approximations, hide_index=True, width="stretch")
+    st.caption("Settings used")
+    st.dataframe(settings_frame(entry.resolved_params), hide_index=True, width="stretch")
 
 
 def _setting_text(value: object) -> str:

@@ -1,6 +1,7 @@
 """Cleaning page helpers: preview status, typed inputs, columns, and preview text."""
 
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
 import numpy as np
@@ -13,7 +14,7 @@ from core.cleaning.missing_values import DropMissingRows, FillMethod, FillMissin
 from core.cleaning.pipeline import build_preview
 from core.cleaning.snapshots import make_snapshot
 from core.cleaning.text import ChangeCase, TrimWhitespace
-from core.common.cleaning_types import ChangeSummary
+from core.common.cleaning_types import INITIAL_STEP_TYPE, ChangeSummary, HistoryEntry
 from core.common.data_types import ColumnKind
 from ui import cleaning as cleaning_ui
 from ui.styles import CORE_COLORS, EMPHASIS_BACKGROUNDS, HIGHLIGHT_BACKGROUNDS, SEMANTIC_COLORS
@@ -320,3 +321,118 @@ def test_the_shades_are_subtle_tints_of_the_theme_blue() -> None:
     assert BLUE == "rgba(56, 189, 248, 0.16)"  # info #38BDF8, the usual highlight opacity
     assert STRONG == "rgba(56, 189, 248, 0.32)"  # the same blue, a little stronger
     assert CORE_COLORS["primary"] == SEMANTIC_COLORS["info"] == "#38BDF8"
+
+
+# --- Applied steps -------------------------------------------------------------------
+
+
+def entry(index: int = 2, **changes) -> HistoryEntry:
+    values = dict(
+        step_id=f"s{index}",
+        index=index,
+        operation_type="fill_missing",
+        description='Fill missing values in "city" with "Unknown"',
+        version=index + 1,
+        applied_at=datetime(2026, 11, 20, 9, 5, 7, tzinfo=UTC),
+        columns=("city",),
+        summary=summary(cells_changed=3),
+        resolved_params={"columns": ("city",), "filled": {"city": 3}},
+        is_current=False,
+        is_restorable=True,
+    )
+    return HistoryEntry(**{**values, **changes})
+
+
+def plain(markdown: str) -> str:
+    return re.sub(r"\\(.)", r"\1", markdown)
+
+
+@pytest.mark.parametrize(
+    ("columns", "expected"),
+    [
+        ((), ""),
+        (("a",), "a"),
+        (("a", "b", "c"), "a, b, c"),
+        (("a", "b", "c", "d", "e"), "a, b, c +2 more"),
+    ],
+)
+def test_column_summary(columns, expected) -> None:
+    assert cleaning_ui.column_summary(columns) == expected
+
+
+def test_step_titles() -> None:
+    assert plain(cleaning_ui.step_title(entry(), "Fill missing values")) == (
+        "#2 · Fill missing values · city"
+    )
+    current = entry(is_current=True, columns=("a", "b", "c", "d"))
+    assert plain(cleaning_ui.step_title(current, "Trim spaces")) == (
+        "#2 · Trim spaces · a, b, c +1 more · Current"
+    )
+    released = entry(is_restorable=False)
+    assert plain(cleaning_ui.step_title(released, "X")).endswith("restore point released")
+    original = entry(0, operation_type=INITIAL_STEP_TYPE, columns=(), is_current=True)
+    assert plain(cleaning_ui.step_title(original, "ignored")) == "#0 · Original data · Current"
+    assert r"\*" in cleaning_ui.step_title(entry(columns=("**x**",)), "Y")  # escaped
+
+
+def test_step_facts_distinguish_created_and_current_versions() -> None:
+    assert cleaning_ui.step_facts(entry(), 9) == [
+        "Created Cleaned version 3 · applied 2026-11-20 09:05:07 UTC."
+    ]
+    assert cleaning_ui.step_facts(entry(is_current=True), 3)[1] == (
+        "This is the current Cleaned data."
+    )
+    restored = cleaning_ui.step_facts(entry(is_current=True), 7)[1]
+    assert "now version 7" in restored and "after version 3" in restored
+    other_zone = entry(
+        applied_at=datetime(2026, 11, 20, 10, 5, 7, tzinfo=timezone(timedelta(hours=1)))
+    )
+    assert "09:05:07 UTC" in cleaning_ui.step_facts(other_zone, 3)[0]
+
+
+# --- Calculated statistics are shown concisely (presentation only) ------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (21.833333333333332, "21.83"),
+        (np.float64(21.833333333333332), "21.83"),
+        (2.5, "2.5"),  # no trailing zeros
+        (3.0, "3"),
+        (1234.5678, "1,234.57"),
+        (-0.005, "-0.01"),
+        (7, 7),  # integers, text, and decimals are not touched
+        ("21.833333333333332", "21.833333333333332"),
+        (Decimal("21.833333333333332"), Decimal("21.833333333333332")),
+        (True, True),
+    ],
+)
+def test_statistic_text(value, shown) -> None:
+    assert cleaning_ui.statistic_text(value) == shown
+
+
+def test_a_calculated_mean_is_shown_concisely_but_kept_exactly() -> None:
+    data = pd.DataFrame({"amount": [10.0, np.nan, 20.5, 35.0]})
+    operation = FillMissing(("amount",), FillMethod.MEAN)
+    preview = make_preview(operation, data)
+    mean = preview.resolved_params["fill_values"]["amount"]
+    assert mean == 21.833333333333332
+    rows = cleaning_ui.settings_frame(preview.resolved_params).to_dict("records")
+    assert {"Setting": "fill_values", "Value": "amount: 21.83"} in rows
+    assert preview.resolved_params["fill_values"]["amount"] == 21.833333333333332  # unchanged
+    assert preview.sample_after["amount"].iloc[0] == 21.833333333333332  # the data is exact
+    assert operation.apply(data).data["amount"].iloc[1] == 21.833333333333332
+
+
+@pytest.mark.parametrize("method", ["value", "mode"])
+def test_entered_and_existing_fill_values_are_shown_exactly(method) -> None:
+    params = {"method": method, "fill_values": {"amount": 21.833333333333332}}
+    rows = cleaning_ui.settings_frame(params).to_dict("records")
+    assert rows[1] == {"Setting": "fill_values", "Value": "amount: 21.833333333333332"}
+
+
+def test_other_settings_keep_their_precision() -> None:
+    params = {"method": "mean", "factor": 0.333333333, "decimals": 2}
+    rows = cleaning_ui.settings_frame(params).to_dict("records")
+    assert rows[1]["Value"] == "0.333333333"

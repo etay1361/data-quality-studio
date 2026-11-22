@@ -26,7 +26,7 @@ from typing import Any, Final
 import pandas as pd
 import streamlit as st
 
-from core.common.data_types import ColumnTypePlan, FileType, ImportType
+from core.common.data_types import ColumnTypePlan, DatasetSource, FileType, ImportType
 from core.common.exceptions import FileReadError, ReplacementNotConfirmedError, StudioError
 from core.ingestion.file_reader import (
     MAX_FILE_SIZE_MB,
@@ -41,8 +41,8 @@ from core.ingestion.file_reader import (
     type_table,
     validate_source,
 )
-from state import dataset_manager
-from ui import components
+from state import dataset_manager, session_manager
+from ui import components, explorer
 from ui.styles import CORE_COLORS, STATUS_BADGE_COLORS
 
 TITLE: Final = "Import"
@@ -66,6 +66,10 @@ SOURCE_KEY: Final = "import.source"
 UPLOAD_GENERATION_KEY: Final = "import.upload_generation"
 CACHE_KEY: Final = "import.cache"
 FLASH_KEY: Final = "import.flash"
+# The Dataset Explorer of the active dataset. Its widget keys include the dataset ID and
+# its position is dataset-scoped, so importing another dataset starts it afresh.
+EXPLORER_KEY: Final = "import.explorer"
+EXPLORER_POSITION_KEY: Final = session_manager.dataset_scoped_key("import.explorer.first_row")
 
 TYPE_CHOICES: Final = (ImportType.TEXT.value, ImportType.NUMBER.value, ImportType.BOOLEAN.value)
 IMPORT_AS: Final = "Import as"
@@ -98,7 +102,12 @@ def render() -> None:
     active = dataset_manager.get_metadata(st.session_state)
     if active is not None:
         _render_active_dataset(active)
+    _render_workflow(active)
+    _render_explorer()  # after the workflow, whichever step it stopped at
 
+
+def _render_workflow(active: dataset_manager.DatasetMetadata | None) -> None:
+    """Steps 1 to 4: choose, configure, preview, and confirm a new import."""
     st.subheader("1. Choose a source")
     selection = _render_source_step()
     if selection is None:
@@ -134,6 +143,33 @@ def render() -> None:
 
     st.subheader("4. Confirm import")
     _render_confirmation(selection, parsed, token, active)
+
+
+def _render_explorer() -> None:
+    """Browse the active (imported) dataset's Original data, page by page."""
+    metadata = dataset_manager.get_metadata(st.session_state)
+    key = f"{EXPLORER_KEY}.{metadata.dataset_id if metadata else 'none'}"
+    with explorer.section(key):
+        if metadata is None:
+            st.info(
+                "No dataset imported yet. After you confirm an import, you can browse all "
+                "of its rows here.",
+                icon=":material/dataset:",
+            )
+            return
+        original = dataset_manager.get_source(st.session_state, DatasetSource.ORIGINAL)
+        st.caption(
+            "The active dataset as imported (Original). The preview above shows a file "
+            "being configured, before it is imported."
+        )
+        explorer.dataset_explorer(
+            label=f"Active dataset · {original.label}",
+            row_count=original.row_count,
+            column_count=original.column_count,
+            read_rows=original.rows,
+            key=key,
+            position_key=EXPLORER_POSITION_KEY,
+        )
 
 
 # --- Step 1: source ------------------------------------------------------------------

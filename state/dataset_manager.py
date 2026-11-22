@@ -130,6 +130,26 @@ class SourceData:
         return _detached(self._stored)
 
     @property
+    def row_count(self) -> int:
+        return len(self._stored)
+
+    @property
+    def column_count(self) -> int:
+        return len(self._stored.columns)
+
+    def rows(self, start: int, stop: int) -> pd.DataFrame:
+        """An isolated copy of the rows at positions ``start`` to ``stop`` (exclusive).
+
+        Only those rows are copied, with every column, their names, dtypes, and row
+        labels; changing the copy never affects the managed dataset. Positions past the
+        end give fewer (or no) rows. Raises ``ValueError`` for a negative or reversed
+        range.
+        """
+        if not (0 <= start <= stop):
+            raise ValueError("rows need 0 <= start <= stop")
+        return _detached(self._stored.iloc[start:stop])
+
+    @property
     def label(self) -> str:
         """User-facing identification, for example "Cleaned · v1"."""
         return f"{self.source.label} · v{self.version}"

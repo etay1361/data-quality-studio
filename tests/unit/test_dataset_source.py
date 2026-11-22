@@ -194,3 +194,39 @@ def test_lookup_does_not_change_the_session(store: dict, imported) -> None:
     dataset_manager.get_source(store, DatasetSource.ORIGINAL)
     dataset_manager.get_source(store, DatasetSource.CLEANED)
     assert store == snapshot
+
+
+# --- A page of rows (Dataset Explorer) -------------------------------------------------
+
+
+IDENTIFIERS = "code,amount,note\n007,1.5,a\n0042,,b\n00,3.25,c\n"
+
+
+def test_rows_are_an_isolated_copy_of_just_those_positions(store: dict) -> None:
+    dataset_manager.import_dataset(store, parse(IDENTIFIERS, "codes.csv"))
+    selected = dataset_manager.get_source(store, DatasetSource.ORIGINAL)
+    stored = store[session_manager.ACTIVE_DATASET_KEY].original
+    kept = stored.copy(deep=True)
+    page = selected.rows(1, 3)
+    assert page["code"].tolist() == ["0042", "00"]  # leading zeros kept
+    assert page.index.tolist() == [1, 2]  # the stored row labels, unchanged
+    assert list(page.dtypes) == list(stored.dtypes) and list(page.columns) == list(stored.columns)
+    page.iloc[0, 0] = "changed"
+    page["amount"] = 0.0
+    pd.testing.assert_frame_equal(stored, kept)  # the dataset never changes
+    assert selected.row_count == 3 and selected.column_count == 3
+    assert "data" not in vars(selected)  # no full copy was made for a page
+
+
+def test_rows_past_the_end_or_empty_ranges(store: dict, imported) -> None:
+    selected = dataset_manager.get_source(store, DatasetSource.CLEANED)
+    assert len(selected.rows(2, 50)) == 1
+    assert selected.rows(10, 20).empty and list(selected.rows(0, 0).columns) == [
+        "order_id",
+        "amount",
+        "status",
+    ]
+    with pytest.raises(ValueError):
+        selected.rows(3, 1)
+    with pytest.raises(ValueError):
+        selected.rows(-1, 2)

@@ -39,8 +39,8 @@ from core.common.exceptions import (
 )
 from state import cleaning_manager, dataset_manager, session_manager
 from ui import cleaning as cleaning_ui
-from ui import components
-from views import cleaning_builder
+from ui import components, explorer
+from views import cleaning_builder, cleaning_history
 
 TITLE: Final = "Cleaning"
 ICON: Final = ":material/cleaning_services:"
@@ -48,6 +48,10 @@ URL_PATH: Final = "cleaning"
 DESCRIPTION: Final = "Apply controlled, reversible cleaning operations to the Cleaned dataset."
 FLASH_KEY: Final = "cleaning.flash"
 LAST_APPLIED_KEY: Final = session_manager.dataset_scoped_key("cleaning.last_applied")
+# The Dataset Explorer. Its widget keys (source, page size, page) include the dataset ID
+# and its position is dataset-scoped, so importing another dataset starts it afresh.
+EXPLORER_KEY: Final = "cleaning.explorer"
+EXPLORER_POSITION_KEY: Final = session_manager.dataset_scoped_key("cleaning.explorer.first_row")
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +107,7 @@ def render() -> None:
         f"{steps:,} applied {'step' if steps == 1 else 'steps'}. Actions change the Cleaned "
         "dataset only; the Original data is never changed."
     )
+    _render_explorer(cleaned)
     with st.container(border=True):
         st.markdown("**New action**")
         operation = cleaning_builder.render(cleaned.data)
@@ -119,6 +124,27 @@ def render() -> None:
     if not shown:
         _render_last_applied(history)
     _render_flash()  # below the result, at the end of the workflow
+    cleaning_history.render(store, history, cleaned.version)
+
+
+def _render_explorer(cleaned: dataset_manager.SourceData) -> None:
+    """Browse Original or Cleaned (the default), page by page, at its current version."""
+    key = f"{EXPLORER_KEY}.{cleaned.dataset_id}"
+    with explorer.section(key):
+        source = components.dataset_source_selector(key=f"{key}.source")
+        selected = (
+            cleaned
+            if source is DatasetSource.CLEANED
+            else dataset_manager.get_source(st.session_state, source)
+        )
+        explorer.dataset_explorer(
+            label=selected.label,
+            row_count=selected.row_count,
+            column_count=selected.column_count,
+            read_rows=selected.rows,
+            key=key,
+            position_key=EXPLORER_POSITION_KEY,
+        )
 
 
 def _settings_changed(operation: CleaningOperation) -> bool:
