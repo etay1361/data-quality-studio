@@ -124,7 +124,9 @@ def render() -> None:
     if not shown:
         _render_last_applied(history)
     _render_flash()  # below the result, at the end of the workflow
-    cleaning_history.render(store, history, cleaned.version)
+    cleaning_history.render(
+        store, history, cleaned.version, cleared_on_change=(LAST_APPLIED_KEY, FLASH_KEY)
+    )
 
 
 def _render_explorer(cleaned: dataset_manager.SourceData) -> None:

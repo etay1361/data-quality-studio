@@ -6,6 +6,7 @@ from collections.abc import Callable, MutableMapping
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from core.cleaning.columns import DeleteColumns
 from core.cleaning.duplicates import RemoveDuplicateRows
 from core.cleaning.missing_values import DropMissingRows, FillMethod, FillMissing
 from core.common.data_types import DatasetSource, ImportOptions
@@ -255,3 +256,48 @@ def test_the_explorer_does_not_disturb_the_workflow(cleaning: AppTest) -> None:
     assert dataset_manager.get_versions(cleaning.session_state).cleaned == 2
     assert section(cleaning).segmented_control[0].value == 20  # explorer settings kept
     assert "Cleaned · v2" in captions(cleaning)
+
+
+# --- After Restore and Reset (Milestone 6B) -------------------------------------------
+
+
+def click(app: AppTest, key: str) -> AppTest:
+    return check(app.button(key=key).click().run())
+
+
+def test_the_explorer_follows_restore_and_reset(cleaning: AppTest) -> None:
+    apply(cleaning, DeleteColumns(("city",)))  # step #1: 105 rows, 3 columns
+    apply(cleaning, RemoveDuplicateRows())  # step #2: 95 rows
+    go_to(cleaning, 10)  # rows 91-95, the last page
+    first = cleaning_manager.get_history(cleaning.session_state)[1].step_id
+    click(cleaning, f"cleaning.history.restore.{first}")
+    click(cleaning, "cleaning.history.confirm")
+    assert "Cleaned · v4" in captions(cleaning) and "105 rows × 3 columns" in captions(cleaning)
+    assert shown_rows(cleaning) == list(range(91, 101))  # the same place, more rows now
+    assert list(table(cleaning).value.columns) == ["Row", "code", "amount"]
+    click(cleaning, "cleaning.history.reset")
+    click(cleaning, "cleaning.history.confirm")
+    assert "Cleaned · v5" in captions(cleaning) and "105 rows × 4 columns" in captions(cleaning)
+    assert list(table(cleaning).value.columns) == ["Row", "code", "amount", "city"]
+    cleaned_page = table(cleaning).value
+    check(section(cleaning).radio[0].set_value(DatasetSource.ORIGINAL).run())
+    assert "Original · v1" in captions(cleaning)
+    assert table(cleaning).value.equals(cleaned_page)  # Cleaned equals Original again
+
+
+def test_the_page_is_clamped_after_a_restore_with_fewer_rows(cleaning: AppTest) -> None:
+    apply(cleaning, RemoveDuplicateRows())  # step #1: 95 rows
+    apply(cleaning, FillMissing(("city",), FillMethod.VALUE, "Unknown"))  # step #2
+    check(section(cleaning).segmented_control[0].set_value(5).run())
+    go_to(cleaning, 19)  # rows 91-95
+    first = cleaning_manager.get_history(cleaning.session_state)[1].step_id
+    click(cleaning, f"cleaning.history.restore.{first}")
+    click(cleaning, "cleaning.history.confirm")
+    assert "95 rows" in captions(cleaning) and pagination(cleaning).value == 19
+    assert shown_rows(cleaning) == list(range(91, 96))
+    check(section(cleaning).radio[0].set_value(DatasetSource.ORIGINAL).run())
+    assert shown_rows(cleaning) == list(range(91, 96))  # Original has 105 rows: same page
+    go_to(cleaning, 21)  # rows 101-105 exist only in Original
+    check(section(cleaning).radio[0].set_value(DatasetSource.CLEANED).run())
+    assert pagination(cleaning).value == 19  # clamped to Cleaned's last page
+    assert shown_rows(cleaning) == list(range(91, 96))

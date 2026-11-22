@@ -19,6 +19,7 @@ from core.common.data_types import ColumnKind
 from ui import cleaning as cleaning_ui
 from ui.styles import CORE_COLORS, EMPHASIS_BACKGROUNDS, HIGHLIGHT_BACKGROUNDS, SEMANTIC_COLORS
 from views import cleaning_builder as builder
+from views import cleaning_history as history_ui
 from views.cleaning_page import PreviewStatus, preview_status
 
 NOW = datetime(2026, 11, 17, tzinfo=UTC)
@@ -436,3 +437,73 @@ def test_other_settings_keep_their_precision() -> None:
     params = {"method": "mean", "factor": 0.333333333, "decimals": 2}
     rows = cleaning_ui.settings_frame(params).to_dict("records")
     assert rows[1]["Value"] == "0.333333333"
+
+
+# --- Restore and Reset confirmations -------------------------------------------------
+
+
+def test_step_names_are_plain_text() -> None:
+    assert (
+        cleaning_ui.step_name(entry(), "Fill missing values") == "#2 · Fill missing values · city"
+    )
+    original = entry(0, operation_type=INITIAL_STEP_TYPE, columns=())
+    assert cleaning_ui.step_name(original, "ignored") == "#0 · Original data"
+
+
+def test_the_restore_confirmation_lists_every_discarded_step() -> None:
+    discarded = [f"#{index} · Trim spaces · c{index}" for index in range(3, 13)]
+    text = plain(cleaning_ui.restore_confirmation("#2 · Fill missing values · city", discarded, 9))
+    assert text.startswith("**Restore the Cleaned data to step #2 · Fill missing values · city?**")
+    assert "This discards the 10 later steps:" in text
+    assert all(f"- {name}" in text for name in discarded)  # every one, as a list
+    assert "as version 9" in text and "Original is not changed" in text
+    one = plain(cleaning_ui.restore_confirmation("#1 · X", ["#2 · Y"], 3))
+    assert "This discards the 1 later step:" in one
+
+
+def test_the_reset_confirmation_lists_every_applied_step() -> None:
+    text = plain(cleaning_ui.reset_confirmation(["#1 · A", "#2 · B"], 4))
+    assert "**Reset the Cleaned data to Original?**" in text
+    assert "This discards all 2 applied steps:\n\n- #1 · A\n- #2 · B" in text
+    assert "as version 4 (the version stays the same if it already equals Original)" in text
+
+
+def test_confirmation_names_are_escaped() -> None:
+    text = cleaning_ui.restore_confirmation("#1 · *x*", ["#2 · [link](http://x)"], 2)
+    assert r"\*x\*" in text and r"\[link\]" in text
+
+
+def history_entries(current: int = 3, released: tuple[int, ...] = ()) -> list[HistoryEntry]:
+    return [
+        entry(
+            index,
+            operation_type=INITIAL_STEP_TYPE if index == 0 else "fill_missing",
+            is_current=index == current,
+            is_restorable=index not in released,
+        )
+        for index in range(current + 1)
+    ]
+
+
+def pending(**changes) -> history_ui.PendingChange:
+    values = dict(
+        action="restore", target_step_id="s1", dataset_id="d", current_step_id="s3", version=4
+    )
+    return history_ui.PendingChange(**{**values, **changes})
+
+
+def test_pending_changes_are_valid_only_for_the_state_they_were_asked_for() -> None:
+    steps = history_entries()
+    assert history_ui.is_still_valid(pending(), "d", steps, 4)
+    assert history_ui.is_still_valid(pending(action="reset", target_step_id=None), "d", steps, 4)
+    assert not history_ui.is_still_valid(pending(), "other", steps, 4)  # another dataset
+    assert not history_ui.is_still_valid(pending(), "d", steps, 5)  # another version
+    assert not history_ui.is_still_valid(pending(current_step_id="s2"), "d", steps, 4)
+    assert not history_ui.is_still_valid(pending(target_step_id="s3"), "d", steps, 4)  # current
+    assert not history_ui.is_still_valid(pending(target_step_id="s0"), "d", steps, 4)  # Original
+    assert not history_ui.is_still_valid(pending(target_step_id="gone"), "d", steps, 4)
+    released = history_entries(released=(1,))
+    assert not history_ui.is_still_valid(pending(), "d", released, 4)
+    only_original = history_entries(current=0)
+    reset = pending(action="reset", target_step_id=None, current_step_id="s0", version=4)
+    assert not history_ui.is_still_valid(reset, "d", only_original, 4)  # nothing to reset

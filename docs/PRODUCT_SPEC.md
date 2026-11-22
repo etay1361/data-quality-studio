@@ -491,7 +491,16 @@ Users must be able to:
 
 Revert and reset require confirmation.
 
-On the Cleaning page, the Applied Steps section (Phase 4, Milestone 6A) lists the history, oldest first: the Original data as step 0, then each applied action as a numbered step titled with its action name and columns. A header states the current Cleaned version, the number of applied steps against the limit, and the estimated memory of the restore points. Each step opens to show its description, the Cleaned version it created and when it was applied (UTC), its columns, what it changed, its warnings, and the settings used. The current step is marked Current and open; earlier steps start closed. When the current step got a newer version on becoming current again, both versions are stated. A released step stays listed and is marked as no longer restorable. The section is read-only; Revert and Reset are not yet offered (Milestone 6B).
+On the Cleaning page, the Applied Steps section (Phase 4, Milestone 6A) lists the history, oldest first: the Original data as step 0, then each applied action as a numbered step titled with its action name and columns. A header states the current Cleaned version, the number of applied steps against the limit, and the estimated memory of the restore points. Each step opens to show its description, the Cleaned version it created and when it was applied (UTC), its columns, what it changed, its warnings, and the settings used. The current step is marked Current and open; earlier steps start closed. When the current step got a newer version on becoming current again, both versions are stated. A released step stays listed and is marked as no longer restorable.
+
+Restore and Reset (Phase 4, Milestone 6B):
+
+- Each earlier applied step whose restore point still exists offers Restore to this step. The current step, step 0 (Original), and released steps do not; Reset to Original returns to Original.
+- Reset to Original, at the end of the section, is available while at least one step is applied.
+- Nothing changes until the user confirms. The confirmation states what will happen, lists the number and names of every step that will be discarded, the Cleaned version that will result, and that Original is not changed, with Confirm and Cancel. Cancel changes nothing.
+- Restore makes the data as it was right after the chosen step the Cleaned data, with a new version, and discards every later step; new actions continue from there. Reset makes the Cleaned data equal to Original and discards every applied step; the version changes only if the data changes.
+- A confirmation applies only to the state it was asked for. If the history changes first (for example another action is applied or another dataset is imported), it is cancelled without changing anything and the user chooses again.
+- Afterwards the section reports what was done, the pending preview and the last applied result are cleared, and the Dataset Explorer, version labels, and Applied Steps show the new state.
 
 A failed operation must not partially modify managed data.
 

@@ -290,17 +290,54 @@ def step_title(entry: HistoryEntry, label: str) -> str:
     ``label`` is the action's display name. Column names come from user files, so the
     title is escaped for Markdown.
     """
-    if entry.is_initial:
-        parts = ["#0", "Original data"]
-    else:
-        parts = [f"#{entry.index}", label]
-        if entry.columns:
-            parts.append(column_summary(entry.columns))
-        if not entry.is_restorable:
-            parts.append("restore point released")
+    parts = [step_name(entry, label)]
+    if not entry.is_initial and not entry.is_restorable:
+        parts.append("restore point released")
     if entry.is_current:
         parts.append("Current")
     return components.literal(" · ".join(parts))
+
+
+def step_name(entry: HistoryEntry, label: str) -> str:
+    """A step as plain text, such as ``#2 · Fill missing values · city``."""
+    if entry.is_initial:
+        return "#0 · Original data"
+    parts = [f"#{entry.index}", label]
+    if entry.columns:
+        parts.append(column_summary(entry.columns))
+    return " · ".join(parts)
+
+
+def restore_confirmation(target: str, discarded: Sequence[str], next_version: int) -> str:
+    """What restoring to the step named ``target`` does, listing every step it discards."""
+    count = len(discarded)
+    return _confirmation(
+        f"Restore the Cleaned data to step {components.literal(target)}?",
+        f"This discards the {count:,} later {_plural(count, 'step')}:",
+        discarded,
+        "The Cleaned data becomes the data as it was right after that step, as version "
+        f"{next_version:,}. You can apply new actions from there. Original is not changed.",
+    )
+
+
+def reset_confirmation(discarded: Sequence[str], next_version: int) -> str:
+    """What resetting to Original does, listing every applied step it discards."""
+    count = len(discarded)
+    return _confirmation(
+        "Reset the Cleaned data to Original?",
+        f"This discards all {count:,} applied {_plural(count, 'step')}:",
+        discarded,
+        "The Cleaned data becomes equal to Original again, as version "
+        f"{next_version:,} (the version stays the same if it already equals Original). "
+        "Original is not changed.",
+    )
+
+
+def _confirmation(question: str, intro: str, discarded: Sequence[str], outcome: str) -> str:
+    steps = "\n".join(f"- {components.literal(name)}" for name in discarded)
+    return (
+        f"**{question}**\n\n{intro}\n\n{steps}\n\n{outcome} Discarded steps cannot be brought back."
+    )
 
 
 def step_facts(entry: HistoryEntry, current_version: int) -> list[str]:

@@ -1,4 +1,4 @@
-"""The Applied Steps section of the Cleaning page (AppTest): a read-only history."""
+"""The Applied Steps section of the Cleaning page (AppTest): history, Restore, Reset."""
 
 import re
 from collections.abc import Callable, MutableMapping
@@ -181,7 +181,8 @@ def test_applying_through_the_page_adds_the_current_step(page: AppTest) -> None:
     assert "Last applied action" in text(page, "markdown")  # the workflow is unchanged
     assert steps(page) == ["#0 · Original data", "#1 · Remove duplicate rows · Current"]
     assert "Removes 1 of 4 rows; 3 remain." in text(step(page, "#1 "), "markdown")
-    assert not any(str(w.key).startswith("cleaning.history") for w in page.button)  # read-only
+    history_buttons = [w.key for w in page.button if str(w.key).startswith("cleaning.history")]
+    assert history_buttons == ["cleaning.history.reset"]  # no Restore on the current step
 
 
 def test_a_calculated_mean_is_shown_concisely_and_stored_exactly(page: AppTest) -> None:
@@ -196,3 +197,211 @@ def test_a_calculated_mean_is_shown_concisely_and_stored_exactly(page: AppTest) 
     assert dataset_manager.get_cleaned(page.session_state)["amount"][1] == 21.833333333333332
     entry = cleaning_manager.get_history(page.session_state)[1]
     assert entry.resolved_params["fill_values"]["amount"] == 21.833333333333332
+
+
+# --- Restore and Reset (Milestone 6B) ------------------------------------------------
+
+UPPER_IDS = ChangeCase(("order_id",), "upper")
+H = "cleaning.history"
+
+
+def click(app: AppTest, key: str) -> AppTest:
+    return check(app.button(key=key).click().run())
+
+
+def history_ids(app: AppTest) -> list[str]:
+    return [entry.step_id for entry in cleaning_manager.get_history(app.session_state)]
+
+
+def version(app: AppTest) -> int:
+    return dataset_manager.get_versions(app.session_state).cleaned
+
+
+def cleaned(app: AppTest):
+    return dataset_manager.get_cleaned(app.session_state)
+
+
+def history_buttons(app: AppTest) -> set[str]:
+    return {str(w.key) for w in app.button if str(w.key).startswith(H)}
+
+
+def apply_through_page(app: AppTest, category: str) -> None:
+    check(app.radio(key="cleaning.builder.category").set_value(category).run())
+    check(app.button(key="cleaning.preview").click().run())
+    button = next(w for w in app.button if str(w.key).startswith("cleaning.apply."))
+    check(button.click().run())
+
+
+@pytest.fixture
+def three_steps(page: AppTest) -> AppTest:
+    """Fill city (#1), lowercase IDs (#2), then remove duplicates through the page (#3)."""
+    apply(page, FILL_CITY)
+    apply(page, LOWER_IDS)
+    apply_through_page(page, "Duplicates")
+    assert version(page) == 4 and "Last applied action" in text(page, "markdown")
+    return page
+
+
+def test_restore_asks_first_and_lists_every_discarded_step(three_steps: AppTest) -> None:
+    page = three_steps
+    first = history_ids(page)[1]
+    before = cleaned(page).copy(deep=True)
+    click(page, f"{H}.restore.{first}")
+    assert version(page) == 4 and cleaned(page).equals(before)  # nothing happens yet
+    warning = text(step(page, "#1 "), "warning")
+    assert "Restore the Cleaned data to step #1 · Fill missing values · city?" in warning
+    assert "This discards the 2 later steps:" in warning
+    assert "- #2 · Change case · order_id" in warning
+    assert "- #3 · Remove duplicate rows" in warning
+    assert "as version 5" in warning
+    assert {f"{H}.confirm", f"{H}.cancel"} <= history_buttons(page)
+
+
+def test_cancel_changes_nothing(three_steps: AppTest) -> None:
+    page = three_steps
+    ids, before = history_ids(page), cleaned(page).copy(deep=True)
+    click(page, f"{H}.restore.{ids[1]}")
+    click(page, f"{H}.cancel")
+    assert history_ids(page) == ids and version(page) == 4 and cleaned(page).equals(before)
+    assert f"{H}.confirm" not in history_buttons(page)
+    assert "Last applied action" in text(page, "markdown")  # untouched by a Cancel
+    click(page, f"{H}.reset")
+    click(page, f"{H}.cancel")
+    assert history_ids(page) == ids and version(page) == 4
+
+
+def test_restore_to_an_intermediate_step(three_steps: AppTest) -> None:
+    page = three_steps
+    original = dataset_manager.get_original(page.session_state).copy(deep=True)
+    ids = history_ids(page)
+    expected = cleaning_manager.get_step_data(page.session_state, ids[2])  # after #2
+    click(page, f"{H}.restore.{ids[2]}")
+    click(page, f"{H}.confirm")
+    assert history_ids(page) == ids[:3] and version(page) == 5
+    assert cleaned(page).equals(expected)  # values, rows, columns, and dtypes of step #2
+    assert dataset_manager.get_original(page.session_state).equals(original)
+    success = text(page, "success")
+    assert "Restored to step #2 · Change case · order_id. Discarded 1 later step." in success
+    assert "The Cleaned data is now version 5." in success
+    assert "Last applied action" not in text(page, "markdown")  # the old result is cleared
+    assert cleaning_manager.get_preview(page.session_state) is None
+    assert steps(page)[-1] == "#2 · Change case · order_id · Current"
+    assert "now version 5" in text(step(page, "#2 "), "caption")
+
+
+def test_a_pending_preview_is_discarded_by_a_restore(three_steps: AppTest) -> None:
+    page = three_steps
+    check(page.radio(key="cleaning.builder.category").set_value("Duplicates").run())
+    check(page.button(key="cleaning.preview").click().run())  # a no-op preview now
+    assert cleaning_manager.get_preview(page.session_state) is not None
+    click(page, f"{H}.restore.{history_ids(page)[1]}")
+    click(page, f"{H}.confirm")
+    assert cleaning_manager.get_preview(page.session_state) is None
+    assert not any(str(w.key).startswith("cleaning.apply.") for w in page.button)
+
+
+def test_restore_to_the_earliest_step_and_continue_applying(three_steps: AppTest) -> None:
+    page = three_steps
+    ids = history_ids(page)
+    click(page, f"{H}.restore.{ids[1]}")
+    click(page, f"{H}.confirm")
+    assert history_ids(page) == ids[:2] and version(page) == 5
+    apply(page, LOWER_IDS)  # applying continues from the restored step
+    assert len(history_ids(page)) == 3 and version(page) == 6
+    assert steps(page)[-1] == "#2 · Change case · order_id · Current"
+
+
+def test_restore_is_offered_only_where_it_can_work(three_steps: AppTest) -> None:
+    page = three_steps
+    ids = history_ids(page)
+    expected = {f"{H}.restore.{ids[1]}", f"{H}.restore.{ids[2]}", f"{H}.reset"}
+    assert history_buttons(page) == expected  # not on #0, not on the current step
+    cleaning_manager.release_restore_points(Store(page.session_state), [ids[1]])
+    check(page.run())
+    assert history_buttons(page) == {f"{H}.restore.{ids[2]}", f"{H}.reset"}  # released: none
+    assert "can no longer be restored" in text(step(page, "#1 "), "info")
+
+
+def test_a_stale_confirmation_is_dropped_without_changes(three_steps: AppTest) -> None:
+    page = three_steps
+    click(page, f"{H}.restore.{history_ids(page)[1]}")
+    apply(page, UPPER_IDS)  # the history changes before the confirmation
+    assert "cleaning history changed" in text(page, "info")
+    assert f"{H}.confirm" not in history_buttons(page)
+    assert len(history_ids(page)) == 5 and version(page) == 5
+
+
+def test_a_confirm_click_on_a_stale_confirmation_changes_nothing(three_steps: AppTest) -> None:
+    page = three_steps
+    click(page, f"{H}.restore.{history_ids(page)[1]}")
+    confirm = page.button(key=f"{H}.confirm")
+    store = Store(page.session_state)
+    cleaning_manager.apply_preview(store, cleaning_manager.create_preview(store, UPPER_IDS))
+    check(confirm.click().run())  # Confirm arrives after the history changed
+    assert len(history_ids(page)) == 5 and version(page) == 5
+    assert "cleaning history changed" in text(page, "info")
+    assert not page.success
+
+
+def test_reset_to_original_after_several_steps(three_steps: AppTest) -> None:
+    page = three_steps
+    original = dataset_manager.get_original(page.session_state).copy(deep=True)
+    click(page, f"{H}.reset")
+    warning = text(page, "warning")
+    assert "Reset the Cleaned data to Original?" in warning
+    assert "This discards all 3 applied steps:" in warning
+    assert "- #1 · Fill missing values · city" in warning
+    assert "- #3 · Remove duplicate rows" in warning
+    assert version(page) == 4  # nothing happens before Confirm
+    click(page, f"{H}.confirm")
+    assert len(history_ids(page)) == 1 and version(page) == 5
+    assert cleaned(page).equals(original)
+    assert dataset_manager.get_original(page.session_state).equals(original)
+    success = text(page, "success")
+    assert "Reset to Original. Discarded 3 applied steps." in success
+    assert "The Cleaned data is now version 5." in success
+    assert EMPTY_MESSAGE in text(page, "info")
+    assert steps(page) == ["#0 · Original data · Current"]
+    assert page.button(key=f"{H}.reset").disabled
+    assert "Last applied action" not in text(page, "markdown")
+    assert cleaning_manager.get_preview(page.session_state) is None
+
+
+def test_reset_keeps_the_version_when_the_data_already_equals_original(page: AppTest) -> None:
+    apply(page, LOWER_IDS)
+    apply(page, UPPER_IDS)  # back to the original IDs
+    click(page, f"{H}.reset")
+    click(page, f"{H}.confirm")
+    assert len(history_ids(page)) == 1 and version(page) == 3
+    assert "already equalled Original, so its version stays 3" in text(page, "success")
+
+
+def test_reset_is_disabled_without_applied_steps(page: AppTest) -> None:
+    assert page.button(key=f"{H}.reset").disabled
+    assert "Nothing to reset: no actions are applied." in text(page, "caption")
+
+
+def test_repeated_apply_restore_and_reset(page: AppTest) -> None:
+    apply(page, FILL_CITY)  # v2, step #1
+    apply(page, LOWER_IDS)  # v3, step #2
+    click(page, f"{H}.restore.{history_ids(page)[1]}")
+    click(page, f"{H}.confirm")  # v4: back to step #1
+    apply(page, LOWER_IDS)  # v5, a new step #2
+    assert version(page) == 5 and len(history_ids(page)) == 3
+    click(page, f"{H}.reset")
+    click(page, f"{H}.confirm")  # v6: Original
+    assert version(page) == 6 and len(history_ids(page)) == 1
+    apply(page, FILL_CITY)  # v7, step #1
+    assert version(page) == 7
+    assert steps(page) == ["#0 · Original data", "#1 · Fill missing values · city · Current"]
+    assert "Created Cleaned version 7" in text(step(page, "#1 "), "caption")
+
+
+def test_a_new_dataset_drops_an_open_confirmation(three_steps: AppTest) -> None:
+    page = three_steps
+    click(page, f"{H}.reset")
+    parsed = read_dataset(SourceFile("other.csv", CSV.encode()), ImportOptions())
+    dataset_manager.import_dataset(Store(page.session_state), parsed, confirm_replace=True)
+    check(page.run())
+    assert f"{H}.confirm" not in history_buttons(page)
+    assert steps(page) == ["#0 · Original data · Current"]
