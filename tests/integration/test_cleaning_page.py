@@ -109,17 +109,17 @@ class Store(MutableMapping):
 
 
 def samples(app: AppTest) -> list:
-    """The Before and After sample tables shown (not the settings, example, or explorer tables)."""
-    explorer_tables = {
+    """The Before and After sample tables (not settings, examples, explorer, or impact)."""
+    other_tables = {
         id(table)
         for expander in app.expander
-        if expander.label == "Dataset Explorer"
+        if expander.label == "Dataset Explorer" or expander.label.startswith("All columns")
         for table in expander.dataframe
     }
     return [
         element
         for element in app.dataframe
-        if id(element) not in explorer_tables
+        if id(element) not in other_tables
         and not {"Setting", "Exact result"} & set(element.value.columns)
     ]
 

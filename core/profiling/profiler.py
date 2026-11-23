@@ -75,11 +75,11 @@ def profile_dataset(data: pd.DataFrame) -> DatasetProfile:
         profile_column(data.iloc[:, index], position=index + 1)
         for index in range(len(data.columns))
     )
+    duplicate_rows = count_duplicate_rows(data)
     if len(data.columns) and len(data):
-        duplicate_rows = int(data.duplicated(keep="first").sum())
         duplicate_group_rows = int(data.duplicated(keep=False).sum())
     else:
-        duplicate_rows = duplicate_group_rows = 0
+        duplicate_group_rows = 0
     return DatasetProfile(
         row_count=len(data),
         column_count=len(data.columns),
@@ -90,6 +90,14 @@ def profile_dataset(data: pd.DataFrame) -> DatasetProfile:
         semantic_types=_type_counts(column.semantic.label for column in columns),
         columns=columns,
     )
+
+
+def count_duplicate_rows(data: pd.DataFrame) -> int:
+    """Rows that repeat an earlier identical row (missing equals missing); 0 without rows
+    or columns. These are the rows that removing duplicates would delete."""
+    if not (len(data.columns) and len(data)):
+        return 0
+    return int(data.duplicated(keep="first").sum())
 
 
 def profile_column(series: pd.Series, *, position: int = 1) -> ColumnProfile:

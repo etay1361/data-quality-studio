@@ -477,7 +477,7 @@ On the Cleaning page (implemented in Phase 4, Milestone 5):
 - In the before and after rows, the columns the action affects are shaded in a subtle blue and marked in their header (a renamed column under its old name before and its new name after; deleted columns before only), and cells whose value changes are shaded a little more strongly. Actions that only remove rows shade the removed rows instead of any column.
 - Apply applies exactly the previewed action. When the settings of the previewed action change, the preview is recomputed at once with the new settings; when another action is chosen, the settings are incomplete, or the data changes, the preview is discarded and the user previews again. An action that would change nothing cannot be applied. After applying, the preview is gone, so an action is never applied twice.
 - After applying, a read-only Last applied action panel (the action, the Cleaned version it created, its changes, warnings, and before and after rows) appears where the preview was, with the success message directly below it. The message shows once; the panel stays until a new preview is made or the Cleaned data changes in another way.
-- Not yet shown in the preview: the action's quality impact (planned with the Original versus Cleaned quality comparison, task 4.5).
+- The preview does not show an action's effect on quality counts; after applying, the Quality Impact section compares Original with the current Cleaned data.
 
 ### Applied Steps
 
@@ -505,6 +505,15 @@ Restore and Reset (Phase 4, Milestone 6B):
 A failed operation must not partially modify managed data.
 
 The history keeps the data of every step so it can be restored. It is bounded (by default 50 applied steps and about 256 MiB of earlier states, an estimate): when a limit is reached, applying is refused until the user reverts, resets, or releases older restore points. A released step stays listed but can no longer be restored. Nothing is discarded automatically.
+
+### Quality Impact
+
+The Cleaning page ends with a Quality Impact section (Phase 4, Milestone 6C) comparing Original with the current Cleaned data, counted from the data itself. It gives no quality score.
+
+- Four counts, each with Original, Cleaned, and the difference (Cleaned minus Original): missing cells, duplicate rows, rows, and columns. They follow Profiling's rules: a missing cell is an actual missing value (placeholder text such as N/A is not counted), and a duplicate row repeats an earlier identical row.
+- Differences use a neutral colour and are explained in words. Fewer missing cells or duplicates are not presented as proof of better data: when rows or columns were removed, the explanation says part of the drop may come from them. Increases are explained too (for example placeholder text replaced with real missing values, or rows that became identical). Fewer rows or columns are described as a change of structure, not a quality measure.
+- Missing cells by column: a chart of up to 25 columns with missing cells in either dataset (Original and Cleaned side by side, most first) and a table of every column. Columns are matched by exact name only; a column that exists in only one dataset is labelled as such, has no bar and no count ("–") on the other side, and is never shown as having zero missing cells. A renamed column appears once as not in Cleaned and once as only in Cleaned.
+- The comparison follows every Apply, Restore, and Reset. When all four counts are equal, the section says so.
 
 ### Data Protection
 

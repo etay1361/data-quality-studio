@@ -40,7 +40,7 @@ from core.common.exceptions import (
 from state import cleaning_manager, dataset_manager, session_manager
 from ui import cleaning as cleaning_ui
 from ui import components, explorer
-from views import cleaning_builder, cleaning_history
+from views import cleaning_builder, cleaning_history, cleaning_impact
 
 TITLE: Final = "Cleaning"
 ICON: Final = ":material/cleaning_services:"
@@ -127,6 +127,7 @@ def render() -> None:
     cleaning_history.render(
         store, history, cleaned.version, cleared_on_change=(LAST_APPLIED_KEY, FLASH_KEY)
     )
+    cleaning_impact.render(store, cleaned)
 
 
 def _render_explorer(cleaned: dataset_manager.SourceData) -> None:

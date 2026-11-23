@@ -207,6 +207,74 @@ def period_chart(periods: Sequence[PeriodCount], *, granularity: str) -> go.Figu
     return figure
 
 
+def paired_bar_chart(
+    labels: Sequence[object],
+    first: Sequence[int | None],
+    second: Sequence[int | None],
+    *,
+    names: tuple[str, str],
+    value_title: str,
+    absent_text: tuple[str, str],
+) -> go.Figure:
+    """Horizontal bars of two series per label, in palette slots 1 and 2, with a legend.
+
+    ``None`` means the label does not exist in that series: no bar is drawn and
+    ``absent_text`` is written instead, so an absent value never looks like zero. A real
+    zero is labelled "0", since a zero-length bar is invisible. Labels are escaped and
+    shortened; bars are positioned by rank, so equal shortened labels never merge.
+    """
+    positions = list(range(len(labels)))
+    figure = go.Figure()
+    for name, values, color, absent in zip(
+        names, (first, second), CHART_PALETTE[:2], absent_text, strict=True
+    ):
+        figure.add_trace(
+            go.Bar(
+                name=escape_label(name),
+                x=[0 if value is None else value for value in values],
+                y=positions,
+                orientation="h",
+                marker={"color": color},
+                text=[absent if value is None else ("0" if value == 0 else "") for value in values],
+                textposition="outside",
+                textfont={"color": CORE_COLORS["text_muted"], "size": 12},
+                cliponaxis=False,
+                customdata=[
+                    [escape_label(label), absent if value is None else f"{value:,}"]
+                    for label, value in zip(labels, values, strict=True)
+                ],
+                hovertemplate=f"%{{customdata[0]}}<br>{escape_label(name)}: %{{customdata[1]}}"
+                "<extra></extra>",
+            )
+        )
+    layout = base_layout(
+        x_title=value_title, y_title="Column", height=72 + 44 * max(1, len(labels))
+    )
+    layout["yaxis"].update(
+        tickvals=positions,
+        ticktext=[escape_label(shorten(label)) for label in labels],
+        autorange="reversed",
+        showgrid=False,
+    )
+    layout["xaxis"].update(rangemode="tozero")
+    layout.update(
+        showlegend=True,
+        barmode="group",
+        bargap=0.3,
+        bargroupgap=0.1,
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.0,
+            "x": 0,
+            "font": {"color": CORE_COLORS["text_primary"], "size": 12},
+        },
+        margin={"l": 8, "r": 120, "t": 32, "b": 8},  # room for "not in Cleaned"
+    )
+    figure.update_layout(**layout)
+    return figure
+
+
 def bar_gap(bar_count: int) -> float:
     """Gap fraction that keeps column bars near ``MAX_BAR_PX`` on a typical desktop plot.
 
