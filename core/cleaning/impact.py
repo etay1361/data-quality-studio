@@ -8,13 +8,24 @@ comparison is counts and their differences. Columns are matched by exact name on
 column missing on one side has no count there (None), never 0, and renames are not
 inferred.
 
+Duplicates are whole-row duplicates only (there is no per-column duplicate measure):
+repeated rows, rows in groups of identical rows, and the number of groups, all by the
+profiler's shared rules. Structure compares column names and stored types (dtypes): a
+column whose type changed is one change, never counted as removed and added.
+
 Pure functions: the data is only read, never changed.
 """
 
 import pandas as pd
 
-from core.common.cleaning_types import ColumnMissingChange, QualityCounts, QualityImpact
-from core.profiling.profiler import count_duplicate_rows
+from core.common.impact_types import (
+    ColumnMissingChange,
+    ColumnStructureChange,
+    DuplicateCounts,
+    QualityCounts,
+    QualityImpact,
+)
+from core.profiling.profiler import count_duplicate_group_rows, count_duplicate_rows
 
 
 def quality_counts(data: pd.DataFrame) -> QualityCounts:
@@ -45,3 +56,26 @@ def compare(original: QualityCounts, cleaned: QualityCounts) -> QualityImpact:
             ColumnMissingChange(name, before.get(name), after.get(name)) for name in names
         ),
     )
+
+
+def duplicate_counts(data: pd.DataFrame) -> DuplicateCounts:
+    """Repeated rows and rows in groups of identical rows (and so the number of groups)."""
+    return DuplicateCounts(
+        repeated_rows=count_duplicate_rows(data),
+        rows_in_groups=count_duplicate_group_rows(data),
+    )
+
+
+def column_types(data: pd.DataFrame) -> tuple[tuple[str, str], ...]:
+    """Every column's name and stored type (dtype), in order."""
+    return tuple((str(name), str(dtype)) for name, dtype in data.dtypes.items())
+
+
+def structure_changes(
+    original: tuple[tuple[str, str], ...], cleaned: tuple[tuple[str, str], ...]
+) -> tuple[ColumnStructureChange, ...]:
+    """Every column name of either dataset with its type on each side (None if absent):
+    Original's columns first, then those only in Cleaned. Names are matched exactly."""
+    before, after = dict(original), dict(cleaned)
+    names = [*before, *(name for name in after if name not in before)]
+    return tuple(ColumnStructureChange(name, before.get(name), after.get(name)) for name in names)

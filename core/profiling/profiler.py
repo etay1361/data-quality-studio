@@ -76,10 +76,7 @@ def profile_dataset(data: pd.DataFrame) -> DatasetProfile:
         for index in range(len(data.columns))
     )
     duplicate_rows = count_duplicate_rows(data)
-    if len(data.columns) and len(data):
-        duplicate_group_rows = int(data.duplicated(keep=False).sum())
-    else:
-        duplicate_group_rows = 0
+    duplicate_group_rows = count_duplicate_group_rows(data)
     return DatasetProfile(
         row_count=len(data),
         column_count=len(data.columns),
@@ -98,6 +95,14 @@ def count_duplicate_rows(data: pd.DataFrame) -> int:
     if not (len(data.columns) and len(data)):
         return 0
     return int(data.duplicated(keep="first").sum())
+
+
+def count_duplicate_group_rows(data: pd.DataFrame) -> int:
+    """Rows in a group of two or more identical rows, first occurrences included; 0
+    without rows or columns."""
+    if not (len(data.columns) and len(data)):
+        return 0
+    return int(data.duplicated(keep=False).sum())
 
 
 def profile_column(series: pd.Series, *, position: int = 1) -> ColumnProfile:

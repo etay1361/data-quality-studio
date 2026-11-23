@@ -4,9 +4,24 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from core.cleaning.impact import compare, quality_counts
-from core.common.cleaning_types import ColumnPresence, QualityCounts, QualityMetric
-from core.profiling.profiler import count_duplicate_rows, profile_dataset
+from core.cleaning.impact import (
+    column_types,
+    compare,
+    duplicate_counts,
+    quality_counts,
+    structure_changes,
+)
+from core.common.impact_types import (
+    ColumnChange,
+    ColumnPresence,
+    QualityCounts,
+    QualityMetric,
+)
+from core.profiling.profiler import (
+    count_duplicate_group_rows,
+    count_duplicate_rows,
+    profile_dataset,
+)
 
 ORDERS = pd.DataFrame(
     {
@@ -97,3 +112,46 @@ def test_comparing_unchanged_and_empty_data() -> None:
     impact = compare(same, nothing)
     assert impact.difference(QualityMetric.COLUMNS) == -4
     assert all(column.presence is ColumnPresence.ORIGINAL_ONLY for column in impact.columns)
+
+
+# --- Duplicates and structure (Phase 1) -------------------------------------------------
+
+
+def test_duplicate_counts_follow_profiling() -> None:
+    data = pd.DataFrame({"a": [1, 1, 1, 2, 2, 3], "b": ["x", "x", "x", "y", "y", "z"]})
+    counts = duplicate_counts(data)
+    profile = profile_dataset(data)
+    assert counts.repeated_rows == profile.duplicate_rows == 3
+    assert counts.rows_in_groups == profile.duplicate_group_rows == 5
+    assert counts.groups == 2  # {1, x} three times and {2, y} twice
+    assert count_duplicate_group_rows(data) == 5
+    for empty in (data.iloc[:0], pd.DataFrame(index=range(3))):
+        assert duplicate_counts(empty) == duplicate_counts(pd.DataFrame())
+        assert duplicate_counts(empty).groups == 0
+
+
+def test_missing_values_compare_equal_in_duplicates() -> None:
+    data = pd.DataFrame({"a": [np.nan, np.nan, 1.0], "b": [None, None, "x"]})
+    assert duplicate_counts(data).repeated_rows == 1
+
+
+def test_structure_changes_by_exact_name_and_stored_type() -> None:
+    original = column_types(ORDERS)
+    assert original[:2] == (("order_id", "str"), ("amount", "float64"))
+    cleaned = column_types(
+        ORDERS.drop(columns=["city"])
+        .rename(columns={"order_id": "id"})
+        .assign(amount=pd.array([10, None, None, 10, 5], dtype="Int64"))
+    )
+    changes = {change.name: change.change for change in structure_changes(original, cleaned)}
+    assert changes == {
+        "order_id": ColumnChange.NOT_IN_CLEANED,
+        "amount": ColumnChange.TYPE_CHANGED,  # once, not removed and added
+        "city": ColumnChange.NOT_IN_CLEANED,
+        "mixed": ColumnChange.UNCHANGED,
+        "id": ColumnChange.ONLY_IN_CLEANED,
+    }
+    data = ORDERS.copy(deep=True)
+    column_types(data)
+    duplicate_counts(data)
+    pd.testing.assert_frame_equal(data, ORDERS)  # only read

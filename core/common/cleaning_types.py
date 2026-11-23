@@ -39,7 +39,6 @@ data, not merely data with equal counts.
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Final, Protocol, runtime_checkable
 
@@ -469,89 +468,6 @@ def _frozen_mapping(values: Mapping[str, Any]) -> Mapping[str, Any]:
     if isinstance(values, MappingProxyType):
         return values
     return MappingProxyType(dict(values))
-
-
-# --- Quality impact (Milestone 6C) ----------------------------------------------------
-
-
-class QualityMetric(StrEnum):
-    """The four counts compared between Original and Cleaned (no score is derived)."""
-
-    MISSING_CELLS = "missing_cells"
-    DUPLICATE_ROWS = "duplicate_rows"
-    ROWS = "rows"
-    COLUMNS = "columns"
-
-    @property
-    def label(self) -> str:
-        return {
-            QualityMetric.MISSING_CELLS: "Missing cells",
-            QualityMetric.DUPLICATE_ROWS: "Duplicate rows",
-            QualityMetric.ROWS: "Rows",
-            QualityMetric.COLUMNS: "Columns",
-        }[self]
-
-
-class ColumnPresence(StrEnum):
-    """Where a column exists. A column absent from one side has no count there, not 0."""
-
-    BOTH = "In both"
-    ORIGINAL_ONLY = "Not in Cleaned (deleted or renamed)"
-    CLEANED_ONLY = "Only in Cleaned (new or renamed)"
-
-
-@dataclass(frozen=True)
-class QualityCounts:
-    """Counts of one dataset, by Profiling's rules (``core.cleaning.impact``).
-
-    ``missing_by_column`` lists every column in order, as ``(name, missing cells)``.
-    """
-
-    rows: int
-    columns: int
-    missing_cells: int
-    duplicate_rows: int
-    missing_by_column: tuple[tuple[str, int], ...] = ()
-
-    def value(self, metric: QualityMetric) -> int:
-        return getattr(self, QualityMetric(metric).value)
-
-
-@dataclass(frozen=True)
-class ColumnMissingChange:
-    """Missing cells of one column name in Original and Cleaned (None where it is absent)."""
-
-    name: str
-    original: int | None
-    cleaned: int | None
-
-    @property
-    def presence(self) -> ColumnPresence:
-        if self.original is None:
-            return ColumnPresence.CLEANED_ONLY
-        if self.cleaned is None:
-            return ColumnPresence.ORIGINAL_ONLY
-        return ColumnPresence.BOTH
-
-    @property
-    def difference(self) -> int | None:
-        """Cleaned minus Original, only for a column present in both."""
-        if self.original is None or self.cleaned is None:
-            return None
-        return self.cleaned - self.original
-
-
-@dataclass(frozen=True)
-class QualityImpact:
-    """Original and Cleaned counts side by side; columns matched by exact name only."""
-
-    original: QualityCounts
-    cleaned: QualityCounts
-    columns: tuple[ColumnMissingChange, ...] = ()
-
-    def difference(self, metric: QualityMetric) -> int:
-        """Cleaned minus Original."""
-        return self.cleaned.value(metric) - self.original.value(metric)
 
 
 # Defined after the helpers it uses at import time.

@@ -383,7 +383,7 @@ def test_contracts_import_only_the_standard_library_pandas_and_core_common() -> 
             imported.add(
                 node.module if node.module.startswith("core") else node.module.split(".")[0]
             )
-    allowed = {"collections", "dataclasses", "datetime", "enum", "types", "typing", "pandas"}
+    allowed = {"collections", "dataclasses", "datetime", "types", "typing", "pandas"}
     assert {name for name in imported if not name.startswith("core.common")} <= allowed
     assert not any(
         name.startswith("core.") and not name.startswith("core.common") for name in imported

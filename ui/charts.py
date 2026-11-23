@@ -215,6 +215,8 @@ def paired_bar_chart(
     names: tuple[str, str],
     value_title: str,
     absent_text: tuple[str, str],
+    details: tuple[Sequence[str], Sequence[str]] | None = None,
+    suffixes: Sequence[str] | None = None,
 ) -> go.Figure:
     """Horizontal bars of two series per label, in palette slots 1 and 2, with a legend.
 
@@ -222,11 +224,17 @@ def paired_bar_chart(
     ``absent_text`` is written instead, so an absent value never looks like zero. A real
     zero is labelled "0", since a zero-length bar is invisible. Labels are escaped and
     shortened; bars are positioned by rank, so equal shortened labels never merge.
+    ``details`` adds plain text after each exact value in the hover (per series).
+    ``suffixes`` follow each label in full (only the label itself is shortened), so a
+    status such as " · not in Cleaned" is never cut off.
     """
     positions = list(range(len(labels)))
+    ends = list(suffixes) if suffixes is not None else [""] * len(labels)
+    full = [f"{label}{end}" for label, end in zip(labels, ends, strict=True)]
+    extras = details or ([""] * len(labels), [""] * len(labels))
     figure = go.Figure()
-    for name, values, color, absent in zip(
-        names, (first, second), CHART_PALETTE[:2], absent_text, strict=True
+    for name, values, color, absent, extra in zip(
+        names, (first, second), CHART_PALETTE[:2], absent_text, extras, strict=True
     ):
         figure.add_trace(
             go.Bar(
@@ -240,11 +248,15 @@ def paired_bar_chart(
                 textfont={"color": CORE_COLORS["text_muted"], "size": 12},
                 cliponaxis=False,
                 customdata=[
-                    [escape_label(label), absent if value is None else f"{value:,}"]
-                    for label, value in zip(labels, values, strict=True)
+                    [
+                        escape_label(label),
+                        absent if value is None else f"{value:,}",
+                        "" if value is None else escape_label(detail),
+                    ]
+                    for label, value, detail in zip(full, values, extra, strict=True)
                 ],
                 hovertemplate=f"%{{customdata[0]}}<br>{escape_label(name)}: %{{customdata[1]}}"
-                "<extra></extra>",
+                "%{customdata[2]}<extra></extra>",
             )
         )
     layout = base_layout(
@@ -252,7 +264,10 @@ def paired_bar_chart(
     )
     layout["yaxis"].update(
         tickvals=positions,
-        ticktext=[escape_label(shorten(label)) for label in labels],
+        ticktext=[
+            escape_label(shorten(label)) + escape_label(end)
+            for label, end in zip(labels, ends, strict=True)
+        ],
         autorange="reversed",
         showgrid=False,
     )
