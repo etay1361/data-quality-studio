@@ -111,7 +111,7 @@ def _time_zone(series: pd.Series) -> str | None:
 
     A typed column carries its zone. A column of date/time objects has the zone its
     values share; when they mix zones, or mix values with and without a zone, it has no
-    single zone and filtering it by date is refused (``_as_datetimes``), never converted.
+    single zone and filtering it by date is refused (``as_datetimes``), never converted.
     """
     if isinstance(series.dtype, pd.DatetimeTZDtype):
         return str(series.dtype.tz)
@@ -427,7 +427,7 @@ def _text_mask(series: pd.Series, condition: FilterCondition, missing: np.ndarra
 
 
 def _date_mask(series: pd.Series, condition: FilterCondition, info: ColumnInfo) -> np.ndarray:
-    moments = _as_datetimes(series, condition.column)
+    moments = as_datetimes(series, condition.column)
     zone = info.timezone
     op = condition.operator
     if op is FilterOperator.BETWEEN:
@@ -464,7 +464,7 @@ def _below(moments: pd.Series, upper: pd.Timestamp, given: object) -> pd.Series:
     return moments < upper  # ``upper`` is the start of the following day
 
 
-def _as_datetimes(series: pd.Series, column: str) -> pd.Series:
+def as_datetimes(series: pd.Series, column: str) -> pd.Series:
     if pd.api.types.is_datetime64_any_dtype(series.dtype):
         return series.reset_index(drop=True)
     refused = AnalysisConfigError(

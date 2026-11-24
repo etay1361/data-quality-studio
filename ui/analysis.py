@@ -158,14 +158,18 @@ def filter_counts(input_rows: int, result_rows: int) -> None:
     excluded.metric("Excluded rows", excluded_text(input_rows, result_rows), border=True)
 
 
-def status_notes(status: ResultStatus, input_label: str, *, draft_valid: bool) -> None:
-    """Outdated data, another input, and unrun settings, each said separately."""
+def status_notes(
+    status: ResultStatus, input_label: str, *, draft_valid: bool, action: str = "the filters"
+) -> None:
+    """Outdated data, another input, and unrun settings, each said separately.
+
+    ``action`` names what to run again, for example "the filters" or "Group By"."""
     freshness_badge(status.freshness)
     outdated_warning(status.freshness, what="This result")
     if status.other_input:
         st.info(
             f"This result was computed from {components.literal(input_label)}, not from the "
-            "source selected now. Run the filters again to use the selected source.",
+            f"source selected now. Run {action} again to use the selected source.",
             icon=":material/swap_horiz:",
         )
     if not draft_valid:
@@ -175,10 +179,28 @@ def status_notes(status: ResultStatus, input_label: str, *, draft_valid: bool) -
         )
     elif status.settings_changed:
         st.info(
-            "The settings changed since this result was computed. Run the filters to apply "
+            f"The settings changed since this result was computed. Run {action} to apply "
             "them; until then, this result uses the earlier settings.",
             icon=":material/edit:",
         )
+
+
+# --- Group By & Aggregations results -------------------------------------------------
+
+AGGREGATION_NOTES: Final = (
+    "Missing grouping values form their own group. Every function except Row count skips "
+    "missing cells; a group with no value has a missing result, never 0. Standard "
+    "deviation is the sample standard deviation (divisor n − 1) and is missing with "
+    "fewer than two values. Text is never read as numbers: convert its type on the "
+    "Cleaning page first."
+)
+
+
+def group_counts(input_rows: int, groups: int) -> None:
+    """Input rows and the groups they form."""
+    before, after = st.columns(2)
+    before.metric("Input rows", f"{input_rows:,}", border=True)
+    after.metric("Groups", f"{groups:,}", border=True)
 
 
 def export_notes(notes: Sequence[str]) -> None:

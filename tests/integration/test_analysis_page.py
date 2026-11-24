@@ -114,7 +114,7 @@ def test_the_five_work_areas_and_saved_results(page: AppTest) -> None:
     for work_area in WorkArea:
         section = area(page, work_area)
         assert work_area.description in text(section, "caption")
-        if work_area is WorkArea.FILTERS:  # available since Milestone 5.2
+        if work_area in (WorkArea.FILTERS, WorkArea.GROUP_BY):  # Milestones 5.2 and 5.3
             assert "Nothing has been run yet" in text(section, "caption")
         else:
             assert "not available yet" in text(section, "info")  # nothing computed, nothing fake
@@ -133,18 +133,18 @@ def test_switching_source_and_new_cleaned_versions(page: AppTest) -> None:
 
 
 def test_a_result_shows_its_input_and_status(page: AppTest) -> None:
-    run(page, WorkArea.GROUP_BY, SourceRef.cleaned())
+    run(page, WorkArea.TRENDS, SourceRef.cleaned())
     check(page.run())
-    section = area(page, WorkArea.GROUP_BY)
+    section = area(page, WorkArea.TRENDS)
     assert "Computed from Cleaned · v1 · 2 rows × 3 columns" in text(section, "caption")
     assert "not available yet" not in text(section, "info")
     assert len(section.dataframe) == 1
     check(source_box(page).set_value(SourceRef.original()).run())
-    info = text(area(page, WorkArea.GROUP_BY), "info")
+    info = text(area(page, WorkArea.TRENDS), "info")
     assert "not from the source selected now" in info  # another input: said so
     apply(page, RemoveDuplicateRows())
     check(page.run())
-    warning = text(area(page, WorkArea.GROUP_BY), "warning")
+    warning = text(area(page, WorkArea.TRENDS), "warning")
     assert "This result is Outdated." in warning
     assert "Cleaned changed from v1 to v2." in warning
     assert "not recalculated" in warning
@@ -185,11 +185,11 @@ def test_a_selected_saved_table_that_disappears_falls_back_to_cleaned(page: AppT
 
 def test_a_result_on_the_selected_sources_filters_is_not_flagged(page: AppTest) -> None:
     filters = run(page, WorkArea.FILTERS, SourceRef.cleaned())
-    run(page, WorkArea.GROUP_BY, SourceRef.result(filters.result_id))
+    run(page, WorkArea.TRENDS, SourceRef.result(filters.result_id))
     check(page.run())
-    section = area(page, WorkArea.GROUP_BY)
+    section = area(page, WorkArea.TRENDS)
     assert "Computed from Filters & Sorting result" in text(section, "caption")
     assert "not from the source selected now" not in text(section, "info")
     assert "Current" in text(section, "markdown")
     check(source_box(page).set_value(SourceRef.original()).run())
-    assert "not from the source selected now" in text(area(page, WorkArea.GROUP_BY), "info")
+    assert "not from the source selected now" in text(area(page, WorkArea.TRENDS), "info")

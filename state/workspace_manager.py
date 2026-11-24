@@ -32,6 +32,7 @@ from typing import Any, Final
 
 import pandas as pd
 
+from core.analysis.aggregations import aggregation_columns, group_by
 from core.analysis.filters import apply_filters, column_infos, sort_order
 from core.analysis.sources import (
     EnrichedState,
@@ -44,6 +45,7 @@ from core.analysis.sources import (
     result_status,
 )
 from core.cleaning.snapshots import frame_allocations, isolated_copy, make_snapshot
+from core.common.aggregation_types import GroupConfig
 from core.common.analysis_types import (
     AnalysisLimits,
     AnalysisResult,
@@ -593,8 +595,17 @@ def resolve_analysis_input(
     are current; otherwise this raises ``AnalysisSourceError`` with what to do. It never
     falls back to another source or to the unfiltered data silently.
     """
+    return resolve_source(store, analysis_input_ref(store, selected, choice))
+
+
+def analysis_input_ref(
+    store: Mapping[str, Any], selected: SourceRef, choice: InputChoice
+) -> SourceRef:
+    """What ``resolve_analysis_input`` reads, without reading data: the selected source,
+    or its current applied filters (as a result reference). Raises
+    ``AnalysisSourceError`` when the applied filters cannot be used, with what to do."""
     if InputChoice(choice) is InputChoice.SOURCE:
-        return resolve_source(store, selected)
+        return selected
     result = _workspace(store).result(WorkArea.FILTERS)
     if result is None:
         raise AnalysisSourceError(
@@ -613,12 +624,49 @@ def resolve_analysis_input(
             + " ".join(status.reasons)
             + " Run them again, or use the source unfiltered."
         )
-    return resolve_source(store, SourceRef.result(result.result_id))
+    return SourceRef.result(result.result_id)
+
+
+def run_group_by(store: Store, selected: SourceRef, config: GroupConfig) -> AnalysisResult:
+    """Group and aggregate what ``config.input`` names for the selected source, and keep
+    it as the Group By result.
+
+    The input is resolved by ``resolve_analysis_input``: the selected source, or its
+    current applied filters, never a fallback; the result depends on that exact input
+    (the filter run included), so re-running the filters makes it Outdated. Any failure
+    (unusable input, invalid settings, the memory budget) raises and keeps the previous
+    result unchanged.
+    """
+    if selected.kind is SourceKind.RESULT:
+        raise AnalysisConfigError(
+            "Group By reads a source (Original, Cleaned, the Enriched workspace, or a saved "
+            "table) or its applied filters, not another result directly."
+        )
+    table = resolve_analysis_input(store, selected, config.input)
+    outcome = group_by(table.data, config)
+    return set_result(
+        store,
+        WorkArea.GROUP_BY,
+        table,
+        config=config.to_config(),
+        data=outcome.data,
+        label="Group By & Aggregations result",
+        details={
+            "input_rows": outcome.input_rows,
+            "groups": outcome.groups,
+            "unordered": outcome.unordered,
+        },
+    )
 
 
 def source_columns(store: Store, ref: SourceRef) -> tuple[ColumnInfo, ...]:
     """Every column's name, stored type, and time zone (cached per source version)."""
     return _discovered(store, ref, ("columns",), column_infos)
+
+
+def aggregation_source_columns(store: Store, ref: SourceRef) -> tuple[ColumnInfo, ...]:
+    """Every column's name and stored type for Group By (cached per source version)."""
+    return _discovered(store, ref, ("aggregation columns",), aggregation_columns)
 
 
 def distinct_values(

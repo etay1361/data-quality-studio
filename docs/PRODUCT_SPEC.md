@@ -590,6 +590,26 @@ Supported aggregations:
 
 Display and save resulting tables.
 
+#### Group By & Aggregations as implemented (Phase 5, Milestone 5.3)
+
+Functions by stored column type (types come from how values are stored, as for filters, so text holding numbers is never summed until Cleaning's Convert type changes it):
+
+| Function | Columns |
+|---|---|
+| Row count | none: every row of the group, missing cells included |
+| Non-null count, Distinct count | every column |
+| Sum, Average, Median, Standard deviation | Integer, Decimal |
+| Minimum, Maximum | Integer, Decimal, Date/time |
+
+- Input: the selected source or its applied filters, chosen explicitly and stored with the settings (switching is a settings change). Applied filters are used only when they were run on the selected source and are current; otherwise the reason is shown and Run is disabled, never replaced by another input. The result depends on that exact filter run, so re-running or removing the filters makes it Outdated.
+- Groups: one or more grouping columns, in order. Missing grouping values form their own group, never dropped (every missing marker is the same missing value). Groups are listed by their grouping values like an ascending sort (missing last; text ignoring case, then case-sensitive); values that cannot be ordered keep their first-appearance order, and the result says so. In a column holding different kinds of values, true/false never shares a group with 1/0, while equal numbers (1 and 1.0) do.
+- Measures: one or more, each a function, its column, and an output name (by default "Sum of amount", "Row count"); a function can be used several times on one column under different names. Output names are 1 to 100 characters, unique ignoring case, and cannot repeat a grouping column's name.
+- Missing values: every function except Row count skips missing cells. Row count, Non-null count (cells with a value), and Distinct count (different non-missing values; case and spaces count; equal numbers are one value; true/false never equal 1/0) are distinct measures. A group with no value has a missing Sum, Average, Median, Minimum, Maximum, and Standard deviation, never 0.
+- Standard deviation is the sample standard deviation (divisor n − 1, as Excel's STDEV.S); it is missing for fewer than two values, and 0 for equal values. The page states this.
+- Precision: whole-number sums are exact and never overflow (beyond 64 bits every digit is kept); exact decimals (Decimal values) stay exact for Sum, Minimum, Maximum, and Median, and Average and Standard deviation use 28 significant digits; floating-point columns use floating point (sums correctly rounded). Averages, medians, and standard deviations of whole numbers are decimals. Minimum and Maximum of dates keep the column's time zone (dates without a time become date-times at midnight); a date column mixing time zones is refused with the reason.
+- A column with no value at all (an empty input, or only missing cells) keeps its stored number or date type, so an empty input can be grouped like a full one; the result has no groups and keeps its columns.
+- Draft and applied settings, Run, Reset to applied settings, Clear all settings, failure handling, the result display (input rows and groups, applied settings, provenance and freshness, paged rows), saving, and quick export work as for Filters & Sorting.
+
 ### 8.3 Calculated Columns
 
 Provide a guided builder for:
