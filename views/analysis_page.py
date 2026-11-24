@@ -18,6 +18,7 @@ from core.common.analysis_types import SourceRef, WorkArea
 from state import dataset_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components
+from views import analysis_filters
 
 TITLE: Final = "Analysis"
 ICON: Final = ":material/analytics:"
@@ -36,7 +37,7 @@ def render() -> None:
     selected = _render_source(store, key)
     for area in WorkArea:
         with st.expander(area.label, key=f"{key}.area.{area.value}"):
-            _render_area(store, area, selected)
+            _render_area(store, area, selected, key)
     st.subheader("Saved results")
     _render_saved(store)
 
@@ -62,8 +63,11 @@ def _render_source(store, key: str) -> SourceRef:
     return selected
 
 
-def _render_area(store, area: WorkArea, selected: SourceRef) -> None:
+def _render_area(store, area: WorkArea, selected: SourceRef, key: str) -> None:
     analysis_ui.work_area_intro(area)
+    if area is WorkArea.FILTERS:
+        analysis_filters.render(store, selected, key)
+        return
     summary = workspace_manager.get_result_summary(store, area)  # no data is copied
     if summary is None:
         analysis_ui.not_available()

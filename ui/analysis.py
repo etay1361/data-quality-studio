@@ -137,3 +137,50 @@ def saved_results(
             f"{outdated:,} saved {'result is' if outdated == 1 else 'results are'} Outdated: "
             "kept as saved, never recalculated."
         )
+
+
+# --- Filters & Sorting results -------------------------------------------------------
+
+
+def excluded_text(input_rows: int, result_rows: int) -> str:
+    """For example "1,234 (12.3%)"; no percentage when there were no input rows."""
+    excluded = input_rows - result_rows
+    if input_rows == 0:
+        return "0 (no input rows)"
+    return f"{excluded:,} ({100 * excluded / input_rows:.1f}%)"
+
+
+def filter_counts(input_rows: int, result_rows: int) -> None:
+    """Input rows, result rows, and the rows the filters excluded."""
+    before, after, excluded = st.columns(3)
+    before.metric("Input rows", f"{input_rows:,}", border=True)
+    after.metric("Result rows", f"{result_rows:,}", border=True)
+    excluded.metric("Excluded rows", excluded_text(input_rows, result_rows), border=True)
+
+
+def status_notes(status: ResultStatus, input_label: str, *, draft_valid: bool) -> None:
+    """Outdated data, another input, and unrun settings, each said separately."""
+    freshness_badge(status.freshness)
+    outdated_warning(status.freshness, what="This result")
+    if status.other_input:
+        st.info(
+            f"This result was computed from {components.literal(input_label)}, not from the "
+            "source selected now. Run the filters again to use the selected source.",
+            icon=":material/swap_horiz:",
+        )
+    if not draft_valid:
+        st.info(
+            "The settings above are incomplete; the result below is from the last run.",
+            icon=":material/edit:",
+        )
+    elif status.settings_changed:
+        st.info(
+            "The settings changed since this result was computed. Run the filters to apply "
+            "them; until then, this result uses the earlier settings.",
+            icon=":material/edit:",
+        )
+
+
+def export_notes(notes: Sequence[str]) -> None:
+    for note in notes:
+        st.caption(components.literal(note))

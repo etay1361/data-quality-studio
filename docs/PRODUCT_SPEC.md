@@ -542,6 +542,34 @@ The Analysis page provides five work areas, organized using collapsible sections
 - Save named result tables.
 - Quick-export the current compatible result table to CSV or XLSX (see section 9).
 
+#### Filters & Sorting as implemented (Phase 5, Milestone 5.2)
+
+Operators by stored column type (approved; types come from how values are stored, not from a likely type, so text holding numbers or dates is filtered as text until Cleaning's Convert type changes it):
+
+| Stored type | Operators |
+|---|---|
+| Integer, Decimal | equals, does not equal, is less than, is at most, is greater than, is at least, is between (inclusive), is one of, is not one of |
+| Text | equals, does not equal, contains, does not contain, starts with, ends with, is one of, is not one of, is blank, is not blank; optional Ignore case |
+| Boolean | is true, is false |
+| Date/time | is on, is before, is after, is on or before, is on or after, is between (inclusive) |
+| Mixed, Other | the text operators, on text cells only |
+| Empty | only the two below |
+| Every type | is missing, is not missing |
+
+- Missing cells are selected only by "is missing" / "is not missing"; every other condition, positive or negative, leaves them out (so "does not equal 5" excludes missing cells). Empty text is text, not missing; "is blank" matches empty or spaces-only text.
+- Text matching is exact (case and spaces kept) unless Ignore case is chosen, and literal, never a pattern. In Mixed and Other columns, text conditions look at text cells only, so numbers and other values never match them, not even "does not contain"; the builder says so.
+- Values are typed: numbers as digits with an optional sign and point, kept exactly as typed (whole-number and exact-decimal columns are compared exactly; floating-point columns with the nearest value they could store, so "equals 0.1" matches a stored 0.1); text exactly as typed; dates as YYYY-MM-DD (a whole calendar day) or YYYY-MM-DD HH:MM (an exact moment), with an offset only for a column with a time zone. Unreadable values, values of the wrong type, and reversed ranges are refused with the reason.
+- Dates use the column's time zone (for a column of date/time values, the zone they share; a column mixing time zones, or values with and without one, is refused for date conditions, never converted). A date means the whole day: "is on D" from the start of D up to the start of the next day; "is before D" before the start of D; "is after D" from the start of the next day; "is on or before D" up to the end of D; "is on or after D" from the start of D; "is between A and B" from the start of A to the end of B (a moment as a bound means exactly that moment, included). A day whose midnight does not exist starts at its first moment, and an ambiguous midnight is the earlier one. An explicit local time that does not exist or is ambiguous in the column's time zone is refused (enter it with its offset), as is an offset for a column without a time zone.
+- One global AND or OR combines the conditions. No conditions keeps every row in source order; sorting alone works too.
+- Sorting: columns in priority order, each ascending or descending; missing values always last; text ignoring case, then case-sensitive (upper case first); in a column holding different kinds of values, numbers, then text, booleans, dates, and durations; equal keys keep the source order. Values that cannot be ordered (dates with and without a time zone together, other objects) are refused with an explanation.
+- Draft and applied: the settings are a draft until Run filters is clicked; editing never changes or recomputes the result. The result shows when the draft differs from its applied settings, or is incomplete. A failed run keeps the previous result and its settings; an unexpected failure of Run or Save is logged and shown as a plain message, never as internal details. Reset to applied settings restores the settings the result used; Clear all settings empties the draft only; Remove applied filters (after a confirmation) removes the result, makes results computed from it Outdated, and leaves saved tables unchanged. Settings that no longer fit the selected source (a missing column, an operator that does not apply) stay as they are and are flagged.
+- Downstream work areas read either the selected source or its applied filters (no saving needed). Applied filters are used only when they were run on the selected source and are current: filters of another source, Outdated filters, or no filters are refused with what to do, never replaced silently. Filters always run on a source, never on a result, so nothing is filtered twice by accident.
+- The result shows its input rows, result rows, and excluded rows with their share (no share when there were no input rows), the applied settings, provenance and freshness, and every row through paged browsing. An empty result keeps its columns and can be saved and exported.
+- Saving: a name of 1 to 100 characters after trimming, unique ignoring case, never overwriting; the saved table keeps its history, appears as an analysis source at once (the selected source, the settings, and the result stay; nothing runs, and the selection does not switch to it), and counts toward the analysis memory budget. An Outdated result can be saved after a warning and stays Outdated.
+- Quick export of the whole result (every row and column, without row labels), prepared on request from the exact result shown:
+  - CSV: UTF-8 with a byte-order mark, CRLF line ends, empty cells for missing values, full-precision numbers, True/False, ISO 8601 dates. Text cells and column names a spreadsheet could run as formulas (starting with =, +, -, @, possibly after spaces, or with a tab or line break) get a leading apostrophe; how many is stated. Text is found by its values in every column that can hold it (text, category, mixed, and other columns), whatever the storage type. Numbers, true/false values, and dates are never changed. CSV keeps no types, so importing it again may read some columns differently (for example a 16-digit decimal stays text).
+  - XLSX: text, including column names, is literal (never a formula, leading zeros kept). Tables over Excel's limits are refused, never truncated: 1,048,576 rows including the header, 16,384 columns, 32,767 characters per cell, or control characters XLSX cannot store. Whole numbers of more than 15 digits, and exact decimals of more than 15 significant digits or outside Excel's number range, are written as text so no digit is lost; other exact decimals are numbers; floating-point decimals keep Excel's 15 significant digits; category text gets the same checks as other text; dates with a time zone are ISO 8601 text with their offset; infinite numbers are text. Each such case is stated.
+
 ### 8.2 Group By & Aggregations
 
 - Select one or more grouping dimensions.

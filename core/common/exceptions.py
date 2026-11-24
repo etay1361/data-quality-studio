@@ -130,3 +130,11 @@ class AnalysisLimitError(AnalysisError):
 
 class ArtifactNameError(AnalysisError):
     """A saved artifact name is empty or already used."""
+
+
+class AnalysisConfigError(AnalysisError):
+    """Analysis settings cannot be run on this data (wrong type, missing column, ...)."""
+
+
+class ExportError(StudioError):
+    """Data cannot be written in the requested format; nothing was changed."""

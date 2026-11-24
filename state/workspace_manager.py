@@ -32,12 +32,14 @@ from typing import Any, Final
 
 import pandas as pd
 
+from core.analysis.filters import apply_filters, column_infos, sort_order
 from core.analysis.sources import (
     EnrichedState,
     WorkspaceState,
     column_definition_problems,
     depends_on_enriched,
     derived_provenance,
+    effective_input,
     evaluate_freshness,
     result_status,
 )
@@ -55,6 +57,7 @@ from core.common.analysis_types import (
     EnrichedDependency,
     EnrichedWorkspace,
     FreshnessStatus,
+    InputChoice,
     Provenance,
     ResultDependency,
     ResultStatus,
@@ -67,6 +70,7 @@ from core.common.analysis_types import (
 )
 from core.common.data_types import DatasetSource
 from core.common.exceptions import (
+    AnalysisConfigError,
     AnalysisDependencyError,
     AnalysisError,
     AnalysisLimitError,
@@ -75,12 +79,17 @@ from core.common.exceptions import (
     NoActiveDatasetError,
     SnapshotDataError,
 )
+from core.common.filter_types import ColumnInfo, FilterConfig, SortKey
 from core.common.quality_types import SourceIdentity
 from state import dataset_manager, session_manager
 
 WORKSPACE_KEY: Final = session_manager.dataset_scoped_key("analysis.workspace")
 # A session setting, not dataset work: it survives a dataset replacement.
 LIMITS_KEY: Final = "dqs.analysis.limits"
+# Column types and distinct values per source version (dataset-scoped, pruned).
+DISCOVERY_KEY: Final = session_manager.dataset_scoped_key("analysis.discovery")
+MAX_NAME_LENGTH: Final = 100
+DISTINCT_LIMIT: Final = 200  # a pick-list is offered up to this many distinct values
 
 Store = MutableMapping[str, Any]
 Builder = Callable[[pd.DataFrame, tuple[CalculatedColumn, ...]], pd.DataFrame]
@@ -318,6 +327,7 @@ def set_result(
     config: Mapping[str, object],
     data: pd.DataFrame,
     label: str,
+    details: Mapping[str, object] | None = None,
 ) -> AnalysisResult:
     """Keep ``data`` as the latest result of ``area``, computed from ``table``.
 
@@ -337,6 +347,7 @@ def set_result(
         config=step.config,
         data=_snapshot(store, data),
         created_at=datetime.now(UTC),
+        details=details or {},
     )
     workspace = _workspace(store)
     kept = [r for r in workspace.results if r.area is not area]
@@ -365,7 +376,20 @@ def get_result_summary(store: Mapping[str, Any], area: WorkArea) -> ResultSummar
         rows=len(result.data),
         columns=len(result.data.columns),
         created_at=result.created_at,
+        details=result.details,
     )
+
+
+def get_result_rows(
+    store: Mapping[str, Any], area: WorkArea, start: int, stop: int
+) -> pd.DataFrame:
+    """An isolated copy of rows ``start`` to ``stop`` of the area's result (one page)."""
+    result = _workspace(store).result(area)
+    if result is None:
+        raise AnalysisSourceError("There is no result; run it first.")
+    if not (0 <= start <= stop):
+        raise ValueError("rows need 0 <= start <= stop")
+    return isolated_copy(result.data.iloc[start:stop])
 
 
 def get_result_preview(store: Mapping[str, Any], area: WorkArea, rows: int) -> pd.DataFrame | None:
@@ -525,6 +549,153 @@ def discard_enriched(store: Store) -> None:
         store[WORKSPACE_KEY] = dataclasses.replace(workspace, enriched=None)
 
 
+# --- Filters & Sorting ---------------------------------------------------------------
+
+
+def run_filters(store: Store, selected: SourceRef, config: FilterConfig) -> AnalysisResult:
+    """Run the filters on the primary source and keep them as the applied filters.
+
+    Filters always run on a source (Original, Cleaned, the Enriched workspace, or a saved
+    table), never on a temporary result, so a result is never filtered twice. Any
+    failure (invalid settings, the memory budget) raises and keeps the previous result
+    and applied settings unchanged.
+    """
+    if selected.kind is SourceKind.RESULT:
+        raise AnalysisConfigError(
+            "Filters run on a source (Original, Cleaned, the Enriched workspace, or a saved "
+            "table), not on another result."
+        )
+    table = resolve_source(store, selected)
+    outcome = apply_filters(table.data, config)
+    return set_result(
+        store,
+        WorkArea.FILTERS,
+        table,
+        config=config.to_config(),
+        data=outcome.data,
+        label="Filters & Sorting result",
+        details={"input_rows": outcome.input_rows, "result_rows": outcome.result_rows},
+    )
+
+
+def remove_applied_filters(store: Store) -> None:
+    """Remove the applied filters (the Filters result). Results computed from them become
+    Outdated; saved tables keep their own history and stay as they are."""
+    clear_result(store, WorkArea.FILTERS)
+
+
+def resolve_analysis_input(
+    store: Mapping[str, Any], selected: SourceRef, choice: InputChoice
+) -> AnalysisTable:
+    """What a downstream work area reads: the selected source, or its applied filters.
+
+    Applied filters are used only when they were run on the selected source itself and
+    are current; otherwise this raises ``AnalysisSourceError`` with what to do. It never
+    falls back to another source or to the unfiltered data silently.
+    """
+    if InputChoice(choice) is InputChoice.SOURCE:
+        return resolve_source(store, selected)
+    result = _workspace(store).result(WorkArea.FILTERS)
+    if result is None:
+        raise AnalysisSourceError(
+            "No filters are applied. Run Filters & Sorting first, or use the source unfiltered."
+        )
+    if effective_input(result.lineage) != selected:
+        raise AnalysisSourceError(
+            f"The applied filters were run on {provenance_label(result.provenance)}, not on "
+            f"{source_label(store, selected)}. Run them on the selected source, or use it "
+            "unfiltered."
+        )
+    status = freshness(store, result.provenance)
+    if not status.is_current:
+        raise AnalysisSourceError(
+            "The applied filters are Outdated: "
+            + " ".join(status.reasons)
+            + " Run them again, or use the source unfiltered."
+        )
+    return resolve_source(store, SourceRef.result(result.result_id))
+
+
+def source_columns(store: Store, ref: SourceRef) -> tuple[ColumnInfo, ...]:
+    """Every column's name, stored type, and time zone (cached per source version)."""
+    return _discovered(store, ref, ("columns",), column_infos)
+
+
+def distinct_values(
+    store: Store, ref: SourceRef, column: str, limit: int = DISTINCT_LIMIT
+) -> tuple[object, ...] | None:
+    """The column's distinct non-missing values in sort order, or None when there are
+    more than ``limit`` (cached per source version; only small results are kept)."""
+
+    def discover(frame: pd.DataFrame) -> tuple[object, ...] | None:
+        names = [str(name) for name in frame.columns]
+        if names.count(column) != 1:
+            return None
+        series = frame.iloc[:, names.index(column)].dropna()
+        values = pd.unique(series.to_numpy(dtype=object))
+        if len(values) > limit:
+            return None
+        try:
+            frame_of_values = pd.DataFrame({"v": pd.Series(values, dtype=object)})
+            positions = sort_order(frame_of_values, [SortKey("v")])
+        except AnalysisConfigError:
+            return tuple(values)
+        return tuple(values[positions])
+
+    return _discovered(store, ref, ("distinct", column, limit), discover)
+
+
+def _discovered(store: Store, ref: SourceRef, what: tuple, compute) -> Any:
+    """A small fact about a source's current data, computed once per version.
+
+    The data is read in place (never copied, never changed). Entries of other versions
+    and of removed sources are dropped on each write, so the cache stays bounded.
+    """
+    token = _source_token(store, ref)
+    cache = store.setdefault(DISCOVERY_KEY, {})
+    key = (token, *what)
+    if key in cache:
+        return cache[key]
+    value = compute(_stored_frame(store, ref))
+    current = {_source_token(store, option.ref) for option in list_sources(store)}
+    for stale in [k for k in cache if k[0] not in current]:
+        del cache[stale]
+    cache[key] = value
+    return value
+
+
+def _source_token(store: Mapping[str, Any], ref: SourceRef) -> tuple:
+    """What identifies the data a source has now (it changes when the data changes)."""
+    workspace = _workspace(store)
+    if ref.dataset_source is not None:
+        selected = dataset_manager.get_source(store, ref.dataset_source)
+        return ("dataset", selected.dataset_id, ref.dataset_source.value, selected.version)
+    if ref.kind is SourceKind.ENRICHED and workspace.enriched is not None:
+        return ("enriched", workspace.enriched.workspace_id, workspace.enriched.revision)
+    if ref.kind is SourceKind.SAVED_TABLE and workspace.artifact(ref.key) is not None:
+        return ("artifact", ref.key)
+    if ref.kind is SourceKind.RESULT:
+        return ("result", ref.key)
+    raise AnalysisSourceError("This source no longer exists.")
+
+
+def _stored_frame(store: Mapping[str, Any], ref: SourceRef) -> pd.DataFrame:
+    """The stored data of a source, for reading inside this module only (never returned)."""
+    workspace = _workspace(store)
+    if ref.dataset_source is not None:
+        dataset = dataset_manager.get_dataset(store)
+        return dataset.original if ref.kind is SourceKind.ORIGINAL else dataset.cleaned
+    if ref.kind is SourceKind.ENRICHED and workspace.enriched is not None:
+        return workspace.enriched.data
+    if ref.kind is SourceKind.SAVED_TABLE and (artifact := workspace.artifact(ref.key)):
+        return artifact.data
+    if ref.kind is SourceKind.RESULT and (
+        result := next((r for r in workspace.results if r.result_id == ref.key), None)
+    ):
+        return result.data
+    raise AnalysisSourceError("This source no longer exists.")
+
+
 # --- Internal ------------------------------------------------------------------------
 
 
@@ -598,6 +769,10 @@ def _new_name(workspace: AnalysisWorkspace, name: str) -> str:
     cleaned = name.strip() if isinstance(name, str) else ""
     if not cleaned:
         raise ArtifactNameError("Give the saved result a name.")
+    if len(cleaned) > MAX_NAME_LENGTH:
+        raise ArtifactNameError(
+            f"Names have at most {MAX_NAME_LENGTH} characters; this one has {len(cleaned)}."
+        )
     if any(a.name.casefold() == cleaned.casefold() for a in workspace.artifacts):
         raise ArtifactNameError(f'A saved result named "{cleaned}" already exists.')
     return cleaned

@@ -114,7 +114,10 @@ def test_the_five_work_areas_and_saved_results(page: AppTest) -> None:
     for work_area in WorkArea:
         section = area(page, work_area)
         assert work_area.description in text(section, "caption")
-        assert "not available yet" in text(section, "info")  # nothing computed, nothing fake
+        if work_area is WorkArea.FILTERS:  # available since Milestone 5.2
+            assert "Nothing has been run yet" in text(section, "caption")
+        else:
+            assert "not available yet" in text(section, "info")  # nothing computed, nothing fake
     assert "Saved results" in [s.value for s in page.subheader]
     assert "No saved results yet" in text(page, "info")
 
@@ -130,18 +133,18 @@ def test_switching_source_and_new_cleaned_versions(page: AppTest) -> None:
 
 
 def test_a_result_shows_its_input_and_status(page: AppTest) -> None:
-    run(page, WorkArea.FILTERS, SourceRef.cleaned())
+    run(page, WorkArea.GROUP_BY, SourceRef.cleaned())
     check(page.run())
-    section = area(page, WorkArea.FILTERS)
+    section = area(page, WorkArea.GROUP_BY)
     assert "Computed from Cleaned · v1 · 2 rows × 3 columns" in text(section, "caption")
     assert "not available yet" not in text(section, "info")
     assert len(section.dataframe) == 1
     check(source_box(page).set_value(SourceRef.original()).run())
-    info = text(area(page, WorkArea.FILTERS), "info")
+    info = text(area(page, WorkArea.GROUP_BY), "info")
     assert "not from the source selected now" in info  # another input: said so
     apply(page, RemoveDuplicateRows())
     check(page.run())
-    warning = text(area(page, WorkArea.FILTERS), "warning")
+    warning = text(area(page, WorkArea.GROUP_BY), "warning")
     assert "This result is Outdated." in warning
     assert "Cleaned changed from v1 to v2." in warning
     assert "not recalculated" in warning

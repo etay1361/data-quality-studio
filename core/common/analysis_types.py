@@ -272,12 +272,14 @@ class AnalysisResult:
     config: Mapping[str, Any]
     data: pd.DataFrame = field(repr=False)
     created_at: dt.datetime
+    details: Mapping[str, Any] = field(default_factory=dict)  # for example row counts
 
     def __post_init__(self) -> None:
         if not self.result_id:
             raise ValueError("result_id must not be empty")
         object.__setattr__(self, "area", WorkArea(self.area))
         object.__setattr__(self, "config", frozen_config(self.config))
+        object.__setattr__(self, "details", frozen_config(self.details))
         _check_data(self.data)
         _check_aware(self.created_at)
         if not self.lineage.is_durable:
@@ -329,6 +331,7 @@ class ResultSummary:
     rows: int
     columns: int
     created_at: dt.datetime
+    details: Mapping[str, Any] = field(default_factory=dict)  # already frozen
 
 
 @dataclass(frozen=True)
@@ -344,6 +347,14 @@ class ArtifactSummary:
     rows: int
     columns: int
     created_at: dt.datetime
+
+
+class InputChoice(StrEnum):
+    """What a downstream work area reads: the primary source itself, or the applied
+    filters of that same source (never another source's, never Outdated ones)."""
+
+    SOURCE = "source"
+    APPLIED_FILTERS = "applied_filters"
 
 
 class CalculationKind(StrEnum):
