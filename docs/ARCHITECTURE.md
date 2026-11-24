@@ -133,6 +133,7 @@ data-quality-studio/
 │   │   └── pipeline.py
 │   ├── analysis/
 │   │   ├── __init__.py
+│   │   ├── sources.py        (provenance and derived freshness)
 │   │   ├── filters.py
 │   │   ├── aggregations.py
 │   │   ├── calculations.py
@@ -564,6 +565,19 @@ Analysis may use:
 
 Cleaned is the default source.
 
+### 8.1a Workspace Foundation (Phase 5, Milestone 5.1)
+
+- Contracts (`core/common/analysis_types.py`): `SourceRef` (Original, Cleaned, a saved table, the Enriched workspace, or a temporary result), `Provenance` (the input, its direct dependencies with the identity each had, and the transformation steps), `AnalysisTable`, `AnalysisResult`, `SavedArtifact`, `EnrichedWorkspace`, `CalculatedColumn`, `AnalysisLimits`, and `ResultStatus`. Configurations are deep-frozen (`frozen_config`): mappings become read-only, lists become tuples, and other mutable values are refused, because a frozen dataclass does not protect nested data.
+- Dependencies: `DatasetDependency` (a `SourceIdentity`), `ArtifactDependency`, `EnrichedDependency` (workspace ID and revision), and `ResultDependency` (a temporary result, such as the applied filters). A result also keeps its lineage: the same provenance with every temporary-result dependency replaced by that result's own lineage, so it names only durable dependencies. Saving stores the lineage, so a saved table stays a correct historical record after the results it came from are replaced.
+- Freshness (`core/analysis/sources.py`, pure) is derived, never stored: a result is Current only while every dependency still has the identity it recorded, followed transitively through saved artifacts, the Enriched workspace, and temporary results, memoized and guarded against cycles. Missing references (deleted tables, replaced results, a removed workspace) are Outdated reasons, never errors. Re-applying the filters creates a new result ID, so downstream results that read the earlier filters become Outdated. Labels name the input as recorded (`workspace_manager.provenance_label`).
+- State (`state/workspace_manager.py`) is one frozen `AnalysisWorkspace` under a dataset-scoped key, replaced as a whole on each change, so a refused change leaves it unchanged and a dataset replacement clears it. Data is stored with `make_snapshot` and handed out with `isolated_copy` (`core/cleaning/snapshots.py`); Original and Cleaned are read through `dataset_manager.get_source` and never stored in the workspace. Memory is estimated as the allocations analysis keeps alive beyond the managed datasets, each counted once (a saved table shares its result's snapshot), against `AnalysisLimits` (128 MiB development default); exceeding it raises `AnalysisLimitError` and changes nothing.
+- The Enriched workspace's base cannot depend on the Enriched workspace (`depends_on_enriched`). Regeneration resolves the base's current data, checks the definitions (`column_definition_problems`: unique new names, dependencies only on base columns or earlier calculated columns, so no cycles), runs the builder, and commits a new revision only if everything succeeds.
+- The page (`views/analysis_page.py`, `ui/analysis.py`) shows the page-wide source selector (Cleaned by default; a selected saved table that disappears falls back to Cleaned) with the source's label, size, and freshness, the five work areas as collapsible sections, and the saved results. A work area that cannot run yet says so and computes nothing.
+- Effective input: whether a result was computed from another input than the selected source is decided by the input of its lineage, recorded when it ran (`effective_input`). A Group By on the applied filters of Cleaned was computed from Cleaned; a result read from a saved table or the Enriched workspace keeps that source and is not followed back to Original or Cleaned. No lookup is involved, so replaced or missing results and cycles cannot affect it. Freshness, other input, and changed settings stay independent.
+- Reading without copying: `get_result_summary` and `list_artifact_summaries` return metadata (label, size, provenance, settings) without data, and `get_result_preview` / `get_artifact_preview` return isolated copies of the requested first rows only. Full data is still handed out only as isolated copies (`get_result`, `get_artifacts`, `resolve_source`).
+- Configuration policy (`frozen_config`): keys must be text at every level, so they are refused rather than converted and can never collide; numbers must be finite (NaN, infinities, and NaT are refused, since a value unequal to itself would make unchanged settings look changed). A missing value is written as None, and missing-value conditions are named operations.
+- Deferred (review of Milestone 5.1): the snapshot of a new result is made before the budget check, and resolved data is copied again when stored, so storing a large result can briefly use about twice its size (peak-memory optimization); memory shared with older Cleaned snapshots that the cleaning history keeps is counted by both budgets (conservative); the generic snapshot helpers still live in `core/cleaning/snapshots.py`; and resolving the applied filters of the selected source, with protection against filtering twice, belongs to Milestone 5.2.
+
 ### 8.2 Temporary Results
 
 Filters, aggregations, calculated columns, and trends may create temporary analysis results.
@@ -613,7 +627,7 @@ Historical charts must remain viewable even when upstream data changes.
 
 ### 8.6 Exports
 
-- The Analysis page may quick-export the current compatible table result to CSV/XLSX.
+- The Analysis page may quick-export the current compatible table result to CSV/XLSX (from Milestone 5.2, when table results first exist).
 - The Export page offers managed datasets and saved artifacts only.
 - Temporary analysis results must be saved as named artifacts before they appear on the Export page.
 - Chart underlying data is exportable as CSV/XLSX.

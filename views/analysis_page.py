@@ -1,37 +1,90 @@
-"""Analysis page (PRODUCT_SPEC.md, sections 8 and 9). Functionality arrives in Phase 5."""
+"""Analysis page (PRODUCT_SPEC.md, sections 8 and 9).
+
+The page-wide primary source (Cleaned by default; Original, the Enriched workspace, or
+a saved table) with its context, the five work areas as collapsible sections, and the
+saved results. Work areas show their latest result with its input and status
+(``ui.analysis.result_panel``); until a work area can run, it says so and computes
+nothing. All state changes go through ``state.workspace_manager``.
+
+Widget keys include the dataset ID, so another dataset starts with Cleaned selected; a
+selected saved table that no longer exists falls back to Cleaned.
+"""
 
 from typing import Final
 
 import streamlit as st
 
-from state import session_manager
+from core.common.analysis_types import SourceRef, WorkArea
+from state import dataset_manager, session_manager, workspace_manager
+from ui import analysis as analysis_ui
 from ui import components
 
 TITLE: Final = "Analysis"
 ICON: Final = ":material/analytics:"
 URL_PATH: Final = "analysis"
 DESCRIPTION: Final = "Filter, aggregate, enrich, and visualize the data."
-
-PLANNED_CAPABILITIES: Final = (
-    "Five work areas: Filters & Sorting, Group By & Aggregations, Calculated Columns, "
-    "Trend Analysis, and Visualizations.",
-    "Six chart types: Bar, Line, Scatter, Histogram, Box, and Donut.",
-    "Saved tables and charts that keep historical snapshots and are marked Outdated "
-    "when their source changes.",
-    "Quick CSV/XLSX export of the current table result.",
-)
+KEY_PREFIX: Final = "analysis"
 
 
 def render() -> None:
     components.page_header(TITLE, DESCRIPTION)
-    if not session_manager.has_active_dataset(st.session_state):
+    store = st.session_state
+    if not session_manager.has_active_dataset(store):
         components.dataset_required(TITLE)
-    components.not_yet_available(
-        feature="Analysis and visualizations",
-        phase=5,
-        explanation="The analysis work areas and charts are scheduled for Phase 5.",
+        return
+    key = f"{KEY_PREFIX}.{dataset_manager.get_metadata(store).dataset_id}"
+    selected = _render_source(store, key)
+    for area in WorkArea:
+        with st.expander(area.label, key=f"{key}.area.{area.value}"):
+            _render_area(store, area, selected)
+    st.subheader("Saved results")
+    _render_saved(store)
+
+
+def _render_source(store, key: str) -> SourceRef:
+    st.subheader("Source")
+    options = workspace_manager.list_sources(store)
+    refs = [option.ref for option in options]
+    labels = {option.ref: option.label for option in options}
+    source_key = f"{key}.source"
+    if source_key in st.session_state and st.session_state[source_key] not in refs:
+        st.session_state[source_key] = SourceRef.cleaned()  # its saved table was deleted
+    selected = st.selectbox(
+        "Analysis source",
+        refs,
+        format_func=labels.get,
+        key=source_key,
+        help="Cleaned is the default. Analysis never changes Original or Cleaned.",
     )
-    components.planned_capabilities(PLANNED_CAPABILITIES)
+    summary = workspace_manager.describe_source(store, selected)
+    status = workspace_manager.freshness(store, summary.provenance)
+    analysis_ui.source_context(summary.label, summary.rows, summary.columns, status)
+    return selected
+
+
+def _render_area(store, area: WorkArea, selected: SourceRef) -> None:
+    analysis_ui.work_area_intro(area)
+    summary = workspace_manager.get_result_summary(store, area)  # no data is copied
+    if summary is None:
+        analysis_ui.not_available()
+        return
+    status = workspace_manager.get_result_status(store, area, selected_input=selected)
+    preview = workspace_manager.get_result_preview(store, area, analysis_ui.PREVIEW_ROWS)
+    analysis_ui.result_panel(
+        summary.label,
+        workspace_manager.provenance_label(summary.provenance),
+        summary.rows,
+        summary.columns,
+        preview,
+        status,
+    )
+
+
+def _render_saved(store) -> None:
+    artifacts = workspace_manager.list_artifact_summaries(store)  # no data is copied
+    statuses = [workspace_manager.freshness(store, a.provenance) for a in artifacts]
+    sources = [workspace_manager.provenance_label(a.provenance) for a in artifacts]
+    analysis_ui.saved_results(artifacts, statuses, sources)
 
 
 if __name__ == "__main__":

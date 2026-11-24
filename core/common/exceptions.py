@@ -110,3 +110,23 @@ class FingerprintError(CleaningError):
 
 class StepReleaseError(CleaningError):
     """A snapshot cannot be released (the Original and current snapshots are always kept)."""
+
+
+class AnalysisError(StudioError):
+    """Base class for analysis failures. Analysis state is unchanged when one is raised."""
+
+
+class AnalysisSourceError(AnalysisError):
+    """An analysis source does not exist (any more) or cannot be read."""
+
+
+class AnalysisDependencyError(AnalysisError):
+    """A dependency is invalid: circular, missing, or a definition that cannot be built."""
+
+
+class AnalysisLimitError(AnalysisError):
+    """Keeping a result would exceed the analysis memory budget; nothing was changed."""
+
+
+class ArtifactNameError(AnalysisError):
+    """A saved artifact name is empty or already used."""

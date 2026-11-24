@@ -1,0 +1,610 @@
+"""Analysis workspace state: sources, temporary results, saved artifacts, Enriched data.
+
+The only module that changes analysis state (ARCHITECTURE.md, sections 8 and 9). The
+workspace is one frozen ``AnalysisWorkspace`` under a dataset-scoped key, replaced as a
+whole on every change, so importing another dataset clears it with the other
+dataset-scoped work, and a refused change leaves it exactly as it was.
+
+Sources: Cleaned (the default), Original, the Enriched workspace when there is one, and
+every saved table. ``resolve_source`` returns an ``AnalysisTable`` with an isolated copy
+of the data and its provenance; Original and Cleaned are read through
+``dataset_manager.get_source`` and never changed.
+
+Ownership: results, saved artifacts, and the Enriched data are stored as snapshots
+(``core.cleaning.snapshots.make_snapshot``) and handed out as isolated copies, so no
+caller can change stored data through a returned frame.
+
+Memory: every change that keeps data is checked first against the analysis budget
+(``AnalysisLimits``, separate from the cleaning history's). The estimate counts the
+memory analysis keeps alive beyond the managed datasets; a change that would exceed it
+raises ``AnalysisLimitError`` and changes nothing. Saved artifacts are never evicted.
+
+Freshness is derived (``core.analysis.sources``) from the current identities; nothing
+is recomputed when the Cleaned data changes.
+"""
+
+import dataclasses
+import uuid
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Final
+
+import pandas as pd
+
+from core.analysis.sources import (
+    EnrichedState,
+    WorkspaceState,
+    column_definition_problems,
+    depends_on_enriched,
+    derived_provenance,
+    evaluate_freshness,
+    result_status,
+)
+from core.cleaning.snapshots import frame_allocations, isolated_copy, make_snapshot
+from core.common.analysis_types import (
+    AnalysisLimits,
+    AnalysisResult,
+    AnalysisTable,
+    AnalysisUsage,
+    ArtifactDependency,
+    ArtifactKind,
+    ArtifactSummary,
+    CalculatedColumn,
+    DatasetDependency,
+    EnrichedDependency,
+    EnrichedWorkspace,
+    FreshnessStatus,
+    Provenance,
+    ResultDependency,
+    ResultStatus,
+    ResultSummary,
+    SavedArtifact,
+    SourceKind,
+    SourceRef,
+    TransformationStep,
+    WorkArea,
+)
+from core.common.data_types import DatasetSource
+from core.common.exceptions import (
+    AnalysisDependencyError,
+    AnalysisError,
+    AnalysisLimitError,
+    AnalysisSourceError,
+    ArtifactNameError,
+    NoActiveDatasetError,
+    SnapshotDataError,
+)
+from core.common.quality_types import SourceIdentity
+from state import dataset_manager, session_manager
+
+WORKSPACE_KEY: Final = session_manager.dataset_scoped_key("analysis.workspace")
+# A session setting, not dataset work: it survives a dataset replacement.
+LIMITS_KEY: Final = "dqs.analysis.limits"
+
+Store = MutableMapping[str, Any]
+Builder = Callable[[pd.DataFrame, tuple[CalculatedColumn, ...]], pd.DataFrame]
+
+
+@dataclass(frozen=True)
+class AnalysisWorkspace:
+    """Everything the Analysis page keeps for the active dataset."""
+
+    results: tuple[AnalysisResult, ...] = ()  # at most one per work area, in area order
+    artifacts: tuple[SavedArtifact, ...] = ()  # in creation order
+    enriched: EnrichedWorkspace | None = None
+
+    def result(self, area: WorkArea) -> AnalysisResult | None:
+        return next((r for r in self.results if r.area is WorkArea(area)), None)
+
+    def artifact(self, artifact_id: str) -> SavedArtifact | None:
+        return next((a for a in self.artifacts if a.artifact_id == artifact_id), None)
+
+
+@dataclass(frozen=True)
+class SourceOption:
+    ref: SourceRef
+    label: str
+
+
+@dataclass(frozen=True)
+class SourceSummary:
+    """A source's label, size, and direct provenance, read without copying its data."""
+
+    ref: SourceRef
+    label: str
+    rows: int
+    columns: int
+    provenance: Provenance
+
+
+# --- Limits and usage ----------------------------------------------------------------
+
+
+def get_limits(store: Mapping[str, Any]) -> AnalysisLimits:
+    return store.get(LIMITS_KEY, AnalysisLimits())
+
+
+def set_limits(store: Store, limits: AnalysisLimits) -> None:
+    if not isinstance(limits, AnalysisLimits):
+        raise TypeError("limits must be AnalysisLimits")
+    store[LIMITS_KEY] = limits
+
+
+def get_usage(store: Mapping[str, Any]) -> AnalysisUsage:
+    workspace = _workspace(store)
+    return AnalysisUsage(
+        retained_bytes=_retained_bytes(store, workspace),
+        max_retained_bytes=get_limits(store).max_retained_bytes,
+        results=len(workspace.results),
+        artifacts=len(workspace.artifacts),
+        enriched=workspace.enriched is not None,
+    )
+
+
+# --- Sources -------------------------------------------------------------------------
+
+
+def list_sources(store: Mapping[str, Any]) -> tuple[SourceOption, ...]:
+    """The sources the page offers, Cleaned first (the default)."""
+    _require_dataset(store)
+    workspace = _workspace(store)
+    options = [
+        SourceOption(SourceRef.cleaned(), source_label(store, SourceRef.cleaned())),
+        SourceOption(SourceRef.original(), source_label(store, SourceRef.original())),
+    ]
+    if workspace.enriched is not None:
+        options.append(
+            SourceOption(SourceRef.enriched(), source_label(store, SourceRef.enriched()))
+        )
+    options.extend(
+        SourceOption(
+            SourceRef.saved_table(a.artifact_id),
+            source_label(store, SourceRef.saved_table(a.artifact_id)),
+        )
+        for a in workspace.artifacts
+        if a.kind is ArtifactKind.TABLE
+    )
+    return tuple(options)
+
+
+def provenance_label(provenance: Provenance) -> str:
+    """The input a result was actually computed from, as recorded then (for example
+    "Cleaned · v1" even after Cleaned has moved on)."""
+    dependency = provenance.dependencies[0]
+    if isinstance(dependency, DatasetDependency):
+        return dependency.identity.label
+    if isinstance(dependency, ArtifactDependency):
+        return f"Saved table: {dependency.name}"
+    if isinstance(dependency, EnrichedDependency):
+        return f"Enriched workspace (revision {dependency.revision})"
+    return f"{dependency.area.label} result"
+
+
+def source_label(store: Mapping[str, Any], ref: SourceRef) -> str:
+    """A user-facing name, for example "Cleaned · v3" or "Saved table: Paid orders"."""
+    workspace = _workspace(store)
+    if ref.dataset_source is not None:
+        return dataset_manager.get_source(store, ref.dataset_source).label
+    if ref.kind is SourceKind.ENRICHED:
+        enriched = workspace.enriched
+        if enriched is None:
+            return "Enriched workspace (removed)"
+        return f"Enriched workspace (based on {_base_label(store, enriched.base)})"
+    if ref.kind is SourceKind.SAVED_TABLE:
+        artifact = workspace.artifact(ref.key)
+        return f"Saved table: {artifact.name}" if artifact else "Saved table (deleted)"
+    result = next((r for r in workspace.results if r.result_id == ref.key), None)
+    return f"{result.area.label} result" if result else "Result (replaced)"
+
+
+def describe_source(store: Mapping[str, Any], ref: SourceRef) -> SourceSummary:
+    """The source's label, size, and provenance; its data is not copied."""
+    workspace = _workspace(store)
+    if ref.dataset_source is not None:
+        selected = dataset_manager.get_source(store, ref.dataset_source)
+        identity = SourceIdentity(selected.dataset_id, selected.source, selected.version)
+        provenance = Provenance(ref, (DatasetDependency(identity),))
+        return SourceSummary(
+            ref, selected.label, selected.row_count, selected.column_count, provenance
+        )
+    if ref.kind is SourceKind.ENRICHED and workspace.enriched is not None:
+        frame = workspace.enriched.data
+        dependency = EnrichedDependency(
+            workspace.enriched.workspace_id, workspace.enriched.revision
+        )
+    elif ref.kind is SourceKind.SAVED_TABLE and (artifact := workspace.artifact(ref.key)):
+        frame, dependency = artifact.data, ArtifactDependency(artifact.artifact_id, artifact.name)
+    elif ref.kind is SourceKind.RESULT and (
+        result := next((r for r in workspace.results if r.result_id == ref.key), None)
+    ):
+        frame, dependency = result.data, ResultDependency(result.result_id, result.area)
+    else:
+        raise AnalysisSourceError("This source no longer exists.")
+    provenance = Provenance(ref, (dependency,))
+    return SourceSummary(ref, source_label(store, ref), len(frame), len(frame.columns), provenance)
+
+
+def resolve_source(store: Mapping[str, Any], ref: SourceRef) -> AnalysisTable:
+    """The data of ``ref`` (an isolated copy) with its provenance and lineage."""
+    workspace = _workspace(store)
+    if ref.dataset_source is not None:
+        selected = dataset_manager.get_source(store, ref.dataset_source)
+        identity = SourceIdentity(selected.dataset_id, selected.source, selected.version)
+        provenance = Provenance(ref, (DatasetDependency(identity),))
+        return AnalysisTable(selected.label, selected.data, provenance, provenance)
+    if ref.kind is SourceKind.ENRICHED:
+        enriched = workspace.enriched
+        if enriched is None:
+            raise AnalysisSourceError("There is no Enriched workspace.")
+        provenance = Provenance(
+            ref, (EnrichedDependency(enriched.workspace_id, enriched.revision),)
+        )
+        return AnalysisTable(
+            source_label(store, ref), isolated_copy(enriched.data), provenance, provenance
+        )
+    if ref.kind is SourceKind.SAVED_TABLE:
+        artifact = workspace.artifact(ref.key)
+        if artifact is None or artifact.kind is not ArtifactKind.TABLE:
+            raise AnalysisSourceError("This saved table no longer exists.")
+        provenance = Provenance(ref, (ArtifactDependency(artifact.artifact_id, artifact.name),))
+        return AnalysisTable(
+            source_label(store, ref), isolated_copy(artifact.data), provenance, provenance
+        )
+    result = next((r for r in workspace.results if r.result_id == ref.key), None)
+    if result is None:
+        raise AnalysisSourceError("This result was replaced or cleared; run it again.")
+    provenance = Provenance(ref, (ResultDependency(result.result_id, result.area),))
+    return AnalysisTable(
+        source_label(store, ref), isolated_copy(result.data), provenance, result.lineage
+    )
+
+
+# --- Freshness -----------------------------------------------------------------------
+
+
+def workspace_state(store: Mapping[str, Any]) -> WorkspaceState:
+    """What exists now, for freshness (identities and provenance only)."""
+    datasets = {}
+    if session_manager.has_active_dataset(store):
+        for source in DatasetSource:
+            selected = dataset_manager.get_source(store, source)
+            datasets[source] = SourceIdentity(selected.dataset_id, source, selected.version)
+    workspace = _workspace(store)
+    enriched = workspace.enriched
+    return WorkspaceState(
+        datasets=datasets,
+        artifacts={a.artifact_id: a.provenance for a in workspace.artifacts},
+        results={r.result_id: r.provenance for r in workspace.results},
+        enriched=None
+        if enriched is None
+        else EnrichedState(enriched.workspace_id, enriched.revision, enriched.provenance),
+    )
+
+
+def freshness(store: Mapping[str, Any], provenance: Provenance) -> FreshnessStatus:
+    return evaluate_freshness(provenance, workspace_state(store))
+
+
+def get_result_status(
+    store: Mapping[str, Any],
+    area: WorkArea,
+    *,
+    selected_input: SourceRef,
+    draft_config: Mapping[str, object] | None = None,
+) -> ResultStatus | None:
+    """How the area's latest result relates to the page now; None without a result."""
+    result = _workspace(store).result(area)
+    if result is None:
+        return None
+    return result_status(
+        result.provenance,
+        result.lineage,
+        result.config,
+        workspace_state(store),
+        selected_input=selected_input,
+        draft_config=draft_config,
+    )
+
+
+# --- Temporary results ---------------------------------------------------------------
+
+
+def set_result(
+    store: Store,
+    area: WorkArea,
+    table: AnalysisTable,
+    *,
+    config: Mapping[str, object],
+    data: pd.DataFrame,
+    label: str,
+) -> AnalysisResult:
+    """Keep ``data`` as the latest result of ``area``, computed from ``table``.
+
+    Replaces the area's previous result only (results of other areas stay). Raises
+    ``AnalysisLimitError`` (nothing changed) when it would exceed the memory budget.
+    """
+    _require_dataset(store)
+    area = WorkArea(area)
+    step = TransformationStep(area, config)
+    provenance, lineage = derived_provenance(table.provenance, table.lineage, step)
+    result = AnalysisResult(
+        result_id=uuid.uuid4().hex,
+        area=area,
+        label=label,
+        provenance=provenance,
+        lineage=lineage,
+        config=step.config,
+        data=_snapshot(store, data),
+        created_at=datetime.now(UTC),
+    )
+    workspace = _workspace(store)
+    kept = [r for r in workspace.results if r.area is not area]
+    results = sorted([*kept, result], key=lambda r: list(WorkArea).index(r.area))
+    _commit(store, dataclasses.replace(workspace, results=tuple(results)))
+    return _presented(result)
+
+
+def get_result(store: Mapping[str, Any], area: WorkArea) -> AnalysisResult | None:
+    result = _workspace(store).result(area)
+    return None if result is None else _presented(result)
+
+
+def get_result_summary(store: Mapping[str, Any], area: WorkArea) -> ResultSummary | None:
+    """The area's latest result without its data (no copy is made)."""
+    result = _workspace(store).result(area)
+    if result is None:
+        return None
+    return ResultSummary(
+        result_id=result.result_id,
+        area=result.area,
+        label=result.label,
+        provenance=result.provenance,
+        lineage=result.lineage,
+        config=result.config,
+        rows=len(result.data),
+        columns=len(result.data.columns),
+        created_at=result.created_at,
+    )
+
+
+def get_result_preview(store: Mapping[str, Any], area: WorkArea, rows: int) -> pd.DataFrame | None:
+    """An isolated copy of the first ``rows`` rows of the area's latest result only."""
+    result = _workspace(store).result(area)
+    return None if result is None else _preview(result.data, rows)
+
+
+def clear_result(store: Store, area: WorkArea) -> None:
+    workspace = _workspace(store)
+    results = tuple(r for r in workspace.results if r.area is not WorkArea(area))
+    if results != workspace.results:
+        store[WORKSPACE_KEY] = dataclasses.replace(workspace, results=results)
+
+
+# --- Saved artifacts (foundation; saving from the work areas follows) ----------------
+
+
+def save_table(store: Store, area: WorkArea, name: str) -> SavedArtifact:
+    """Save the area's latest result as a named table with its lineage (durable)."""
+    workspace = _workspace(store)
+    result = workspace.result(area)
+    if result is None:
+        raise AnalysisSourceError("There is no result to save; run it first.")
+    artifact = SavedArtifact(
+        artifact_id=uuid.uuid4().hex,
+        name=_new_name(workspace, name),
+        kind=ArtifactKind.TABLE,
+        area=result.area,
+        provenance=result.lineage,
+        config=result.config,
+        data=result.data,  # the result's snapshot: immutable, so shared
+        created_at=datetime.now(UTC),
+    )
+    _commit(store, dataclasses.replace(workspace, artifacts=(*workspace.artifacts, artifact)))
+    return _presented(artifact)
+
+
+def get_artifacts(store: Mapping[str, Any]) -> tuple[SavedArtifact, ...]:
+    return tuple(_presented(artifact) for artifact in _workspace(store).artifacts)
+
+
+def list_artifact_summaries(store: Mapping[str, Any]) -> tuple[ArtifactSummary, ...]:
+    """Every saved artifact without its data (no copy is made), in creation order."""
+    return tuple(
+        ArtifactSummary(
+            artifact_id=a.artifact_id,
+            name=a.name,
+            kind=a.kind,
+            area=a.area,
+            provenance=a.provenance,
+            config=a.config,
+            rows=len(a.data),
+            columns=len(a.data.columns),
+            created_at=a.created_at,
+        )
+        for a in _workspace(store).artifacts
+    )
+
+
+def get_artifact_preview(store: Mapping[str, Any], artifact_id: str, rows: int) -> pd.DataFrame:
+    """An isolated copy of the first ``rows`` rows of a saved artifact only."""
+    artifact = _workspace(store).artifact(artifact_id)
+    if artifact is None:
+        raise AnalysisSourceError("This saved result no longer exists.")
+    return _preview(artifact.data, rows)
+
+
+def get_artifact(store: Mapping[str, Any], artifact_id: str) -> SavedArtifact:
+    artifact = _workspace(store).artifact(artifact_id)
+    if artifact is None:
+        raise AnalysisSourceError("This saved result no longer exists.")
+    return _presented(artifact)
+
+
+# --- Enriched workspace (foundation; calculated columns follow) ----------------------
+
+
+def create_enriched(store: Store, base: SourceRef) -> EnrichedWorkspace:
+    """Start the dataset's Enriched workspace on ``base`` (no calculated columns yet).
+
+    The base is Original, Cleaned, or a saved table that does not depend on the
+    Enriched workspace. There is one workspace per dataset; an existing one must be
+    discarded explicitly first.
+    """
+    workspace = _workspace(store)
+    if workspace.enriched is not None:
+        raise AnalysisError("An Enriched workspace already exists; discard it first.")
+    if base.kind in (SourceKind.ENRICHED, SourceKind.RESULT):
+        raise AnalysisDependencyError(
+            "The Enriched workspace is built on Original, Cleaned, or a saved table."
+        )
+    table = resolve_source(store, base)
+    if depends_on_enriched(table.lineage, workspace_state(store)):
+        raise AnalysisDependencyError(
+            "This saved table was computed from the Enriched workspace, which cannot be "
+            "built on itself."
+        )
+    enriched = EnrichedWorkspace(
+        workspace_id=uuid.uuid4().hex,
+        revision=1,
+        base=base,
+        provenance=table.lineage,
+        columns=(),
+        data=_snapshot(store, table.data),
+        built_at=datetime.now(UTC),
+    )
+    _commit(store, dataclasses.replace(workspace, enriched=enriched))
+    return _presented(enriched)
+
+
+def regenerate_enriched(store: Store, build: Builder) -> EnrichedWorkspace:
+    """Rebuild the Enriched workspace explicitly from the current data of its base.
+
+    The calculated-column definitions are checked against the base first, then
+    reapplied with ``build(base_data, columns)``. Any failure raises and keeps the
+    previous workspace unchanged; success gives a new revision.
+    """
+    workspace = _workspace(store)
+    current = workspace.enriched
+    if current is None:
+        raise AnalysisSourceError("There is no Enriched workspace to regenerate.")
+    try:
+        table = resolve_source(store, current.base)
+    except AnalysisSourceError as error:
+        raise AnalysisDependencyError(
+            f"The Enriched workspace's base is not available: {error}"
+        ) from error
+    problems = column_definition_problems(table.data.columns, current.columns)
+    if problems:
+        raise AnalysisDependencyError(" ".join(problems))
+    try:
+        data = build(table.data, current.columns)
+    except Exception as error:  # the builder's failure must not change the workspace
+        raise AnalysisError(f"The Enriched workspace could not be rebuilt: {error}") from error
+    if not isinstance(data, pd.DataFrame):
+        raise AnalysisError("The Enriched workspace could not be rebuilt: no table was made.")
+    rebuilt = dataclasses.replace(
+        current,
+        revision=current.revision + 1,
+        provenance=table.lineage,
+        data=_snapshot(store, data),
+        built_at=datetime.now(UTC),
+    )
+    _commit(store, dataclasses.replace(workspace, enriched=rebuilt))
+    return _presented(rebuilt)
+
+
+def get_enriched(store: Mapping[str, Any]) -> EnrichedWorkspace | None:
+    enriched = _workspace(store).enriched
+    return None if enriched is None else _presented(enriched)
+
+
+def discard_enriched(store: Store) -> None:
+    workspace = _workspace(store)
+    if workspace.enriched is not None:
+        store[WORKSPACE_KEY] = dataclasses.replace(workspace, enriched=None)
+
+
+# --- Internal ------------------------------------------------------------------------
+
+
+def _workspace(store: Mapping[str, Any]) -> AnalysisWorkspace:
+    return store.get(WORKSPACE_KEY) or AnalysisWorkspace()
+
+
+def _require_dataset(store: Mapping[str, Any]) -> None:
+    if not session_manager.has_active_dataset(store):
+        raise NoActiveDatasetError("Import a dataset first.")
+
+
+def _commit(store: Store, workspace: AnalysisWorkspace) -> None:
+    """Install ``workspace`` if it fits the memory budget; otherwise change nothing."""
+    retained = _retained_bytes(store, workspace)
+    limit = get_limits(store).max_retained_bytes
+    if retained > limit:
+        raise AnalysisLimitError(
+            f"Keeping this would use about {retained / 2**20:,.1f} MiB for analysis, over "
+            f"the {limit / 2**20:,.0f} MiB budget. Nothing was changed and nothing saved "
+            "was removed. Try a smaller result, for example with fewer rows or columns."
+        )
+    store[WORKSPACE_KEY] = workspace
+
+
+def _frames(workspace: AnalysisWorkspace) -> list[pd.DataFrame]:
+    frames = [r.data for r in workspace.results] + [a.data for a in workspace.artifacts]
+    if workspace.enriched is not None:
+        frames.append(workspace.enriched.data)
+    return frames
+
+
+def _managed_frames(store: Mapping[str, Any]) -> list[pd.DataFrame]:
+    if not session_manager.has_active_dataset(store):
+        return []
+    dataset = dataset_manager.get_dataset(store)
+    return [dataset.original, dataset.cleaned]
+
+
+def _retained_bytes(store: Mapping[str, Any], workspace: AnalysisWorkspace) -> int:
+    """Memory analysis keeps alive beyond the managed datasets (an estimate): each
+    allocation counted once, however many results share it."""
+    managed: set = set()
+    for frame in _managed_frames(store):
+        managed |= set(frame_allocations(frame))
+    sizes: dict = {}
+    for frame in _frames(workspace):
+        sizes.update(frame_allocations(frame))
+    return sum(size for key, size in sizes.items() if key not in managed)
+
+
+def _snapshot(store: Mapping[str, Any], data: pd.DataFrame) -> pd.DataFrame:
+    try:
+        return make_snapshot(data, shared_with=_managed_frames(store))
+    except SnapshotDataError as error:
+        raise AnalysisError(f"This result cannot be kept: {error}") from error
+
+
+def _preview(data: pd.DataFrame, rows: int) -> pd.DataFrame:
+    if isinstance(rows, bool) or not isinstance(rows, int) or rows < 0:
+        raise ValueError("rows must be a non-negative integer")
+    return isolated_copy(data.head(rows))
+
+
+def _presented(item: Any) -> Any:
+    """The item with an isolated copy of its data, for callers."""
+    return dataclasses.replace(item, data=isolated_copy(item.data))
+
+
+def _new_name(workspace: AnalysisWorkspace, name: str) -> str:
+    cleaned = name.strip() if isinstance(name, str) else ""
+    if not cleaned:
+        raise ArtifactNameError("Give the saved result a name.")
+    if any(a.name.casefold() == cleaned.casefold() for a in workspace.artifacts):
+        raise ArtifactNameError(f'A saved result named "{cleaned}" already exists.')
+    return cleaned
+
+
+def _base_label(store: Mapping[str, Any], ref: SourceRef) -> str:
+    try:
+        return source_label(store, ref)
+    except (NoActiveDatasetError, AnalysisError):
+        return "a removed source"

@@ -12,7 +12,6 @@ from state import session_manager
 # (Phase 4) are implemented; see test_import_page.py, test_profiling_page.py,
 # test_quality_page.py, and test_cleaning_page.py.
 PLACEHOLDER_PAGES = [
-    ("views/analysis_page.py", "Analysis", 5),
     ("views/export_page.py", "Export", 6),
 ]
 
@@ -108,7 +107,7 @@ def test_import_page_does_not_require_a_dataset(make_app: Callable[[], AppTest])
 
 def test_status_reflects_an_imported_dataset(make_app: Callable[[], AppTest]) -> None:
     app = import_sample(make_app())
-    app.switch_page("views/analysis_page.py").run()
+    app.switch_page("views/export_page.py").run()
     assert not app.exception
     assert "Dataset loaded" in sidebar_markdown(app)
     assert "No dataset loaded" not in sidebar_markdown(app)

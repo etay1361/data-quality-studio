@@ -672,9 +672,19 @@ Deleting a source or calculated column must account for dependent artifacts.
 
 The application must never present an outdated result as current without a warning.
 
+### Analysis Decisions (approved for Phase 5)
+
+- Filters: one global AND or OR applies to all conditions; there are no nested groups. Draft filter settings are separate from applied filters: only running them applies them.
+- Inputs: a page-wide primary source (Cleaned by default; Original, the Enriched workspace, or a saved table). Filters apply to the primary source; Group By, Trend Analysis, and Visualizations read either the primary source or the applied-filters result directly, without saving a table first, and never both, so nothing is filtered twice by accident. Visualizations may also choose a compatible temporary result or saved table without changing the primary source.
+- Calculated columns live in one Enriched workspace per dataset, built on Original, Cleaned, or a compatible saved table, and offered as a source like the others. It can never be built on data that itself depends on the Enriched workspace. Regeneration is explicit: it checks every definition and dependency first and reapplies the existing definitions to the current base; if it fails, the previous workspace is kept and the failure is explained.
+- Temporary results: each work area keeps its latest executed result. Switching source never discards a result or misstates where it came from. Three facts are shown separately: the result is Outdated because its upstream data changed; it was computed from another input than the one selected; its settings changed without being run. Results are never recomputed or overwritten automatically, and every result names the input it was actually computed from, as recorded then (for example Cleaned · v1 after Cleaned moved on).
+- Saved results: named table saving begins with Filters & Sorting and extends to each work area as its results become available; centralized artifact and chart management, dependency-aware deletion, and historical snapshot viewing complete with Saved Analysis Artifacts. Any saved tabular result, including aggregated and trend results, can be an analysis source; compatibility depends on the operation's requirements, the available columns, and their stored types.
+- Memory: analysis has its own configurable memory budget, separate from the cleaning history's, with no limit on the number of artifacts. Keeping a result that would exceed it is refused with an explanation and changes nothing; saved artifacts are never evicted. The development default is 128 MiB; it is not a validated production limit.
+- Dataset replacement clears all analysis state: results, saved tables and charts, and the Enriched workspace.
+
 ### Quick Export from Analysis
 
-- The Analysis page allows quick CSV/XLSX export of the current compatible table result.
+- The Analysis page allows quick CSV/XLSX export of the current compatible table result. It arrives with Filters & Sorting, when the first table results exist; the Export Center is not part of Phase 5.
 - Temporary analysis results must be saved as named artifacts before they become available on the Export page.
 
 ## 10. Export Center
