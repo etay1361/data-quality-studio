@@ -33,6 +33,16 @@ from typing import Any, Final
 import pandas as pd
 
 from core.analysis.aggregations import aggregation_columns, group_by
+from core.analysis.calculations import (
+    available_columns,
+    build,
+    calculated_column,
+    compute,
+    dependents,
+    extend,
+    name_problems,
+    rename_references,
+)
 from core.analysis.filters import apply_filters, column_infos, sort_order
 from core.analysis.sources import (
     EnrichedState,
@@ -70,6 +80,7 @@ from core.common.analysis_types import (
     TransformationStep,
     WorkArea,
 )
+from core.common.calculation_types import Calculation
 from core.common.data_types import DatasetSource
 from core.common.exceptions import (
     AnalysisConfigError,
@@ -503,12 +514,13 @@ def create_enriched(store: Store, base: SourceRef) -> EnrichedWorkspace:
     return _presented(enriched)
 
 
-def regenerate_enriched(store: Store, build: Builder) -> EnrichedWorkspace:
+def regenerate_enriched(store: Store, builder: Builder | None = None) -> EnrichedWorkspace:
     """Rebuild the Enriched workspace explicitly from the current data of its base.
 
     The calculated-column definitions are checked against the base first, then
-    reapplied with ``build(base_data, columns)``. Any failure raises and keeps the
-    previous workspace unchanged; success gives a new revision.
+    reapplied with ``builder(base_data, columns)`` (by default the calculations'
+    ``build``, which checks each definition against the columns before it). Any failure
+    raises and keeps the previous workspace unchanged; success gives a new revision.
     """
     workspace = _workspace(store)
     current = workspace.enriched
@@ -524,7 +536,7 @@ def regenerate_enriched(store: Store, build: Builder) -> EnrichedWorkspace:
     if problems:
         raise AnalysisDependencyError(" ".join(problems))
     try:
-        data = build(table.data, current.columns)
+        data = (builder or build)(table.data, current.columns)
     except Exception as error:  # the builder's failure must not change the workspace
         raise AnalysisError(f"The Enriched workspace could not be rebuilt: {error}") from error
     if not isinstance(data, pd.DataFrame):
@@ -549,6 +561,318 @@ def discard_enriched(store: Store) -> None:
     workspace = _workspace(store)
     if workspace.enriched is not None:
         store[WORKSPACE_KEY] = dataclasses.replace(workspace, enriched=None)
+
+
+# --- Calculated Columns --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EnrichedSummary:
+    """The Enriched workspace without its data (reading it copies nothing)."""
+
+    workspace_id: str
+    revision: int
+    base: SourceRef
+    base_label: str  # as recorded when it was built, for example "Cleaned · v2"
+    provenance: Provenance
+    columns: tuple[CalculatedColumn, ...]
+    rows: int
+    column_count: int
+    built_at: datetime
+    freshness: FreshnessStatus
+
+
+@dataclass(frozen=True, eq=False)
+class CalculationPreview:
+    """The first rows of a calculation (the columns it reads and the new one), counts
+    over every row, and the workspace revision it was computed on."""
+
+    workspace_id: str
+    revision: int
+    data: pd.DataFrame
+    rows: int
+    missing: int
+    counts: Mapping[str, int]
+
+
+@dataclass(frozen=True)
+class EnrichedUsers:
+    """What reads the Enriched workspace now and would become Outdated if it changed."""
+
+    results: tuple[str, ...]  # work-area labels of current results
+    tables: tuple[str, ...]  # names of current saved tables
+
+
+def get_enriched_summary(store: Mapping[str, Any]) -> EnrichedSummary | None:
+    enriched = _workspace(store).enriched
+    if enriched is None:
+        return None
+    return EnrichedSummary(
+        workspace_id=enriched.workspace_id,
+        revision=enriched.revision,
+        base=enriched.base,
+        base_label=provenance_label(enriched.provenance),
+        provenance=enriched.provenance,
+        columns=enriched.columns,
+        rows=len(enriched.data),
+        column_count=len(enriched.data.columns),
+        built_at=enriched.built_at,
+        freshness=freshness(store, enriched.provenance),
+    )
+
+
+def enriched_base_options(store: Mapping[str, Any]) -> tuple[SourceOption, ...]:
+    """Sources the Enriched workspace can be built on: Original, Cleaned, and saved
+    tables that do not depend on the Enriched workspace."""
+    state = workspace_state(store)
+    options = []
+    for option in list_sources(store):
+        if option.ref.kind is SourceKind.ENRICHED:
+            continue
+        if option.ref.kind is SourceKind.SAVED_TABLE:
+            artifact = _workspace(store).artifact(option.ref.key)
+            if artifact is None or depends_on_enriched(artifact.provenance, state):
+                continue
+        options.append(option)
+    return tuple(options)
+
+
+def enriched_columns(store: Store) -> tuple[ColumnInfo, ...]:
+    """Every column of the Enriched data with its stored type (cached per revision)."""
+    return _discovered(store, SourceRef.enriched(), ("calculation columns",), available_columns)
+
+
+def get_enriched_rows(store: Mapping[str, Any], start: int, stop: int) -> pd.DataFrame:
+    """An isolated copy of rows ``start`` to ``stop`` of the Enriched data (one page)."""
+    enriched = _workspace(store).enriched
+    if enriched is None:
+        raise AnalysisSourceError("There is no Enriched workspace.")
+    if not (0 <= start <= stop):
+        raise ValueError("rows need 0 <= start <= stop")
+    return isolated_copy(enriched.data.iloc[start:stop])
+
+
+def enriched_users(store: Mapping[str, Any]) -> EnrichedUsers:
+    """Current results and saved tables computed from the Enriched workspace."""
+    workspace = _workspace(store)
+    state = workspace_state(store)
+    if workspace.enriched is None:
+        return EnrichedUsers((), ())
+    results = tuple(
+        r.area.label
+        for r in workspace.results
+        if depends_on_enriched(r.lineage, state) and freshness(store, r.provenance).is_current
+    )
+    tables = tuple(
+        a.name
+        for a in workspace.artifacts
+        if depends_on_enriched(a.provenance, state) and freshness(store, a.provenance).is_current
+    )
+    return EnrichedUsers(results, tables)
+
+
+def preview_calculation(
+    store: Mapping[str, Any],
+    name: str,
+    calc: Calculation,
+    *,
+    replacing: str | None = None,
+    rows: int = 25,
+) -> CalculationPreview:
+    """Compute a calculation on the Enriched data without changing anything.
+
+    ``replacing`` names the calculated column being edited: the calculation may then
+    read only the columns before it. Raises ``AnalysisConfigError`` with every problem.
+    """
+    enriched = _require_enriched(store)
+    available, taken = _calculation_input(enriched, replacing)
+    problems = name_problems(name, taken)
+    if problems:
+        raise AnalysisConfigError(" ".join(problems))
+    outcome = compute(available, calc)  # read in place; nothing is changed
+    shown = {ref: available[ref].head(rows).reset_index(drop=True) for ref in calc.references()}
+    shown[name] = outcome.values.head(rows)
+    return CalculationPreview(
+        workspace_id=enriched.workspace_id,
+        revision=enriched.revision,
+        data=isolated_copy(pd.DataFrame(shown)),
+        rows=len(available),
+        missing=outcome.missing,
+        counts=dict(outcome.counts),
+    )
+
+
+def add_calculated_column(store: Store, name: str, calc: Calculation) -> EnrichedWorkspace:
+    """Add a calculated column at the end: a new revision, or nothing changed.
+
+    The workspace must be current: after its base changed, it must be regenerated
+    explicitly first, so a calculation never mixes old and new data.
+    """
+    workspace = _workspace(store)
+    enriched = _require_current_enriched(store)
+    problems = name_problems(name, [str(c) for c in enriched.data.columns])
+    if problems:
+        raise AnalysisConfigError(" ".join(problems))
+    outcome = compute(enriched.data, calc)
+    data = enriched.data.copy(deep=False)  # Copy-on-Write: the stored data is not changed
+    data[name] = outcome.values.set_axis(data.index)
+    columns = (*enriched.columns, calculated_column(name, calc))
+    return _install_columns(store, workspace, enriched, columns, data)
+
+
+def update_calculated_column(
+    store: Store, name: str, new_name: str, calc: Calculation
+) -> EnrichedWorkspace:
+    """Change a calculated column's definition or name, recomputing it and every column
+    after it; columns that use it follow a rename. Refused as a whole (nothing changed)
+    when the column itself fails, or when the change would break a column that uses it.
+    """
+    workspace = _workspace(store)
+    enriched = _require_current_enriched(store)
+    position = _column_position(enriched, name)
+    available, taken = _calculation_input(enriched, name)
+    problems = name_problems(new_name, taken)
+    if problems:
+        raise AnalysisConfigError(" ".join(problems))
+    edited = calculated_column(new_name, calc)
+    later = enriched.columns[position + 1 :]
+    if new_name != name:
+        later = rename_references(later, name, new_name)
+    data = extend(available, (edited,))
+    try:
+        data = extend(data, later)
+    except AnalysisConfigError as error:
+        raise AnalysisDependencyError(
+            f"This change would break a calculated column that uses “{name}”, so nothing "
+            f"was changed. {error}"
+        ) from error
+    columns = (*enriched.columns[:position], edited, *later)
+    return _install_columns(store, workspace, enriched, columns, data)
+
+
+def remove_calculated_columns(
+    store: Store, name: str, *, with_dependents: bool = False
+) -> tuple[str, ...]:
+    """Remove a calculated column (a new revision); returns the names removed.
+
+    Columns that use it, directly or through others, are removed with it only when
+    ``with_dependents`` is given; otherwise this refuses and names them.
+    """
+    workspace = _workspace(store)
+    enriched = _require_enriched(store)
+    _column_position(enriched, name)
+    users = dependents(enriched.columns, name)
+    if users and not with_dependents:
+        raise AnalysisDependencyError(
+            f"“{name}” is used by "
+            + ", ".join(f"“{user}”" for user in users)
+            + "; remove them together, or change them first."
+        )
+    removed = (name, *users)
+    columns = tuple(c for c in enriched.columns if c.name not in removed)
+    keep = [str(c) not in removed for c in enriched.data.columns]
+    data = enriched.data.loc[:, keep]
+    _install_columns(store, workspace, enriched, columns, data)
+    return removed
+
+
+def save_enriched_table(store: Store, name: str) -> SavedArtifact:
+    """Save the Enriched data as a named table that records the exact workspace and
+    revision it was saved from (so it becomes Outdated when the workspace changes)."""
+    workspace = _workspace(store)
+    enriched = _require_enriched(store)
+    config = {
+        "workspace_id": enriched.workspace_id,
+        "revision": enriched.revision,
+        "base": provenance_label(enriched.provenance),
+        "columns": [
+            {"name": c.name, "kind": c.kind.value, "definition": c.definition}
+            for c in enriched.columns
+        ],
+    }
+    step = TransformationStep(WorkArea.CALCULATED_COLUMNS, config)
+    provenance = Provenance(
+        SourceRef.enriched(),
+        (EnrichedDependency(enriched.workspace_id, enriched.revision),),
+        (step,),
+    )
+    artifact = SavedArtifact(
+        artifact_id=uuid.uuid4().hex,
+        name=_new_name(workspace, name),
+        kind=ArtifactKind.TABLE,
+        area=WorkArea.CALCULATED_COLUMNS,
+        provenance=provenance,
+        config=step.config,
+        data=enriched.data,  # the workspace's snapshot: immutable, so shared
+        created_at=datetime.now(UTC),
+    )
+    _commit(store, dataclasses.replace(workspace, artifacts=(*workspace.artifacts, artifact)))
+    return _presented(artifact)
+
+
+def _require_enriched(store: Mapping[str, Any]) -> EnrichedWorkspace:
+    enriched = _workspace(store).enriched
+    if enriched is None:
+        raise AnalysisSourceError("There is no Enriched workspace; create it first.")
+    return enriched
+
+
+def _require_current_enriched(store: Mapping[str, Any]) -> EnrichedWorkspace:
+    enriched = _require_enriched(store)
+    status = freshness(store, enriched.provenance)
+    if not status.is_current:
+        raise AnalysisDependencyError(
+            "The Enriched workspace is Outdated: "
+            + " ".join(status.reasons)
+            + " Regenerate it first, so calculations use the current data."
+        )
+    return enriched
+
+
+def _column_position(enriched: EnrichedWorkspace, name: str) -> int:
+    for position, column in enumerate(enriched.columns):
+        if column.name == name:
+            return position
+    raise AnalysisConfigError(f"There is no calculated column “{name}”.")
+
+
+def _calculation_input(
+    enriched: EnrichedWorkspace, replacing: str | None
+) -> tuple[pd.DataFrame, list[str]]:
+    """The columns a calculation may read (all, or those before the edited column) and
+    the names a new name must not repeat (every column but the edited one)."""
+    names = [str(c) for c in enriched.data.columns]
+    if replacing is None:
+        return enriched.data, names
+    position = _column_position(enriched, replacing)
+    base_count = len(names) - len(enriched.columns)
+    available = enriched.data.iloc[:, : base_count + position]
+    return available, [n for n in names if n != replacing]
+
+
+def _install_columns(
+    store: Store,
+    workspace: AnalysisWorkspace,
+    enriched: EnrichedWorkspace,
+    columns: tuple[CalculatedColumn, ...],
+    data: pd.DataFrame,
+) -> EnrichedWorkspace:
+    """Keep ``data`` and ``columns`` as the next revision (same base and provenance), or
+    raise and change nothing. Unchanged NumPy columns are shared with the previous
+    revision's snapshot (``make_snapshot``); everything else is copied."""
+    try:
+        snapshot = make_snapshot(data, shared_with=[*_managed_frames(store), enriched.data])
+    except SnapshotDataError as error:
+        raise AnalysisError(f"The Enriched data cannot be kept: {error}") from error
+    rebuilt = dataclasses.replace(
+        enriched,
+        revision=enriched.revision + 1,
+        columns=tuple(columns),
+        data=snapshot,
+        built_at=datetime.now(UTC),
+    )
+    _commit(store, dataclasses.replace(workspace, enriched=rebuilt))
+    return _presented(rebuilt)
 
 
 # --- Filters & Sorting ---------------------------------------------------------------

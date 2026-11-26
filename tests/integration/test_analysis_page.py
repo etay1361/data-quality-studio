@@ -116,6 +116,8 @@ def test_the_five_work_areas_and_saved_results(page: AppTest) -> None:
         assert work_area.description in text(section, "caption")
         if work_area in (WorkArea.FILTERS, WorkArea.GROUP_BY):  # Milestones 5.2 and 5.3
             assert "Nothing has been run yet" in text(section, "caption")
+        elif work_area is WorkArea.CALCULATED_COLUMNS:  # Milestone 5.4
+            assert "No Enriched workspace yet" in text(section, "caption")
         else:
             assert "not available yet" in text(section, "info")  # nothing computed, nothing fake
     assert "Saved results" in [s.value for s in page.subheader]

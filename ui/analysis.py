@@ -203,6 +203,36 @@ def group_counts(input_rows: int, groups: int) -> None:
     after.metric("Groups", f"{groups:,}", border=True)
 
 
+# --- Calculated Columns --------------------------------------------------------------
+
+CALCULATION_NOTES: Final = (
+    "Original and Cleaned never change: calculated columns live in the Enriched "
+    "workspace. A missing value in a column used gives a missing result; division by "
+    "zero and results that are not finite numbers are missing too, never infinity. Text "
+    "is never read as numbers: convert its type on the Cleaning page first."
+)
+
+
+def enriched_counts(rows: int, columns: int, calculated: int) -> None:
+    """The Enriched data's rows, columns, and calculated columns."""
+    first, second, third = st.columns(3)
+    first.metric("Rows", f"{rows:,}", border=True)
+    second.metric("Columns", f"{columns:,}", border=True)
+    third.metric("Calculated columns", f"{calculated:,}", border=True)
+
+
+def affected_text(results: Sequence[str], tables: Sequence[str]) -> str:
+    """What a change to the Enriched workspace makes Outdated, in one sentence."""
+    items = [f"the {components.literal(label)} result" for label in results]
+    items += [f"the saved table “{components.literal(name)}”" for name in tables]
+    if not items:
+        return (
+            "Nothing computed from the Enriched workspace is current now, so nothing else "
+            "becomes Outdated."
+        )
+    return "These become Outdated (saved tables keep their data): " + "; ".join(items) + "."
+
+
 def export_notes(notes: Sequence[str]) -> None:
     for note in notes:
         st.caption(components.literal(note))

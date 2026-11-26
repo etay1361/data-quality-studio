@@ -142,25 +142,26 @@ def column_definition_problems(
 ) -> tuple[str, ...]:
     """Why calculated columns cannot be built on these base columns (empty when they can).
 
-    Names must be unique and new, and each column may read only base columns and
-    calculated columns defined before it, so dependencies can never form a cycle.
+    Names must be new and unique, compared ignoring case (operands name columns
+    exactly), and each column may read only base columns and calculated columns defined
+    before it, so dependencies can never form a cycle.
     """
     available = {str(name) for name in base_columns}
-    base = set(available)
+    base = {name.casefold() for name in available}
     problems: list[str] = []
     seen: set[str] = set()
     for column in columns:
         name = column.name
-        if name in base:
+        if name.casefold() in base:
             problems.append(f'"{name}" is already a column of the base data.')
-        elif name in seen:
+        elif name.casefold() in seen:
             problems.append(f'"{name}" is defined more than once.')
         for needed in column.depends_on:
             if needed == name:
                 problems.append(f'"{name}" cannot use itself.')
             elif needed not in available:
                 problems.append(f'"{name}" uses "{needed}", which is not available before it.')
-        seen.add(name)
+        seen.add(name.casefold())
         available.add(name)
     return tuple(problems)
 

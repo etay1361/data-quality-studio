@@ -206,7 +206,7 @@ class ConvertType:
         if self.target is TargetType.DATETIME:
             return self._to_datetime(column, name)
         if self.target is TargetType.TEXT:
-            return _to_text(column, name), None
+            return to_text(column, name), None
         converter = {
             TargetType.INTEGER: _integer,
             TargetType.DECIMAL: _decimal,
@@ -425,7 +425,10 @@ def _parse_date(text: str, code: str | None) -> pd.Timestamp | None:
 # --- Text ----------------------------------------------------------------------------
 
 
-def _to_text(column: pd.Series, name: str) -> pd.Series:
+def to_text(column: pd.Series, name: str) -> pd.Series:
+    """The column as text, written as Convert type writes it (also used by the
+    Analysis page's Combine calculation). Raises ``CleaningOperationError`` for values
+    that cannot be written as text."""
     dtype = column.dtype
     if is_text_dtype(dtype):
         texts = [None if _is_missing(value) else str(value) for value in column.array]

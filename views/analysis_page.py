@@ -18,7 +18,7 @@ from core.common.analysis_types import SourceRef, WorkArea
 from state import dataset_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components
-from views import analysis_filters, analysis_group_by
+from views import analysis_calculated, analysis_filters, analysis_group_by
 
 TITLE: Final = "Analysis"
 ICON: Final = ":material/analytics:"
@@ -70,6 +70,9 @@ def _render_area(store, area: WorkArea, selected: SourceRef, key: str) -> None:
         return
     if area is WorkArea.GROUP_BY:
         analysis_group_by.render(store, selected, key)
+        return
+    if area is WorkArea.CALCULATED_COLUMNS:
+        analysis_calculated.render(store, selected, key)
         return
     summary = workspace_manager.get_result_summary(store, area)  # no data is copied
     if summary is None:

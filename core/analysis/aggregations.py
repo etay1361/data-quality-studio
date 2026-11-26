@@ -68,8 +68,9 @@ def aggregation_columns(data: pd.DataFrame) -> tuple[ColumnInfo, ...]:
     """Every column's name and stored type for aggregation, in order.
 
     As for filtering (``column_infos``), except that a column with no value (no rows, or
-    only missing cells) keeps the type it is stored as when that is a number or date
-    type, so an empty input can be aggregated like a full one (its sums are missing).
+    only missing cells) keeps the type it is stored as when that is a number, text, or
+    date type (with its time zone), so an empty input can be aggregated like a full one
+    (its sums are missing).
     """
     infos = []
     for position, info in enumerate(column_infos(data)):
@@ -83,9 +84,12 @@ def aggregation_columns(data: pd.DataFrame) -> tuple[ColumnInfo, ...]:
                 kind = ColumnKind.DECIMAL
             elif pd.api.types.is_datetime64_any_dtype(dtype):
                 kind = ColumnKind.DATETIME
+            elif isinstance(dtype, pd.StringDtype):
+                kind = ColumnKind.TEXT
             else:
                 kind = ColumnKind.EMPTY
-            info = ColumnInfo(info.name, kind, info.timezone)
+            zone = str(dtype.tz) if isinstance(dtype, pd.DatetimeTZDtype) else info.timezone
+            info = ColumnInfo(info.name, kind, zone)
         infos.append(info)
     return tuple(infos)
 

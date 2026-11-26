@@ -527,7 +527,7 @@ def _render_result(store, selected: SourceRef, base: str, config: FilterConfig |
         store,
         WorkArea.FILTERS,
         base,
-        summary,
+        summary.result_id,
         current=current,
         export_key=EXPORT_KEY,
         file_name=f"Filtered {input_label}",

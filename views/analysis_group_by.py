@@ -331,7 +331,7 @@ def _render_result(store, selected: SourceRef, base: str, config: GroupConfig | 
         store,
         WorkArea.GROUP_BY,
         base,
-        summary,
+        summary.result_id,
         current=current,
         export_key=EXPORT_KEY,
         file_name=f"Grouped {input_label}",
