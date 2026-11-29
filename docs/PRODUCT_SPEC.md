@@ -665,6 +665,18 @@ Capabilities:
 
 Forecasting is not part of the MVP.
 
+#### Trend Analysis as implemented (Phase 5, Milestone 5.5)
+
+- Settings: the input (the selected source, Original, Cleaned, the Enriched workspace, or a saved table, or its current applied filters, as for Group By; never a fallback), a Date/time column (by stored type; text dates must be converted on the Cleaning page first), a period, one or more measures (the Group By functions, with the same column types, missing-value rules, and precision), an optional period-over-period change, and an optional moving average of 2 to 366 periods. Draft and applied settings, Run, Reset to applied settings, Clear all settings, failure handling (the previous result is kept), paged results, saving as a named table, and quick CSV and XLSX export work as for Group By.
+- Calendar: periods follow the date column's own time zone (a column mixing zones is refused; dates without a time are midnight). Day: a calendar date ("2024-03-05"). Week: an ISO week, Monday to Sunday, labelled with its ISO year and number ("2025-W01", which starts on 30 December 2024). Month: "2024-03". Quarter: January to March is Q1 ("2024-Q1"). Year: "2024". Period start is local midnight of the period's first day in the zone, kept with the zone (the first moment after midnight where midnight does not exist).
+- Result: one row per period from the first dated row's period to the last's, in order, with Period, Period start, and Status, then the measures, then for each measure that is a number the change, the percentage change, and the moving average. At most 100,000 periods; longer spans are refused with a suggestion to choose a longer period.
+- Missing periods: a period no dated row falls in is listed with status No data; its counts are 0 and its other measures missing, never 0. Rows without a date are in no period; they are counted and reported. An input with no dated row gives no periods; the empty result keeps its columns.
+- Partial periods: the first and last periods are Partial when the data begins after the first's first day or ends before the last's last day (calendar days in the zone), so they may not hold the whole period; days are never partial. Their values, and changes and averages that include them, are kept, marked in Status, and named in a warning.
+- Change: this period's value minus the previous period's. Percentage change: that change divided by the absolute value of the previous period's value, times 100 (a rise is positive whatever the sign of the base); missing when the previous value is 0 (counted and reported) or either value is missing; the first period has none. Changes of whole numbers and exact decimals are exact; percentages of exact decimals use 28 significant digits; others are floating point.
+- Moving average of N periods: the mean of this period's value and the N − 1 before it (trailing, periods with no data included as periods). Missing until N periods exist and whenever a value in the window is missing (a No data period's count is 0, a value; its sum is missing). Exact decimals use 28 significant digits; others are floating point.
+- Minimum and Maximum of dates are measures without changes or averages. Output names are unique ignoring case among the fixed, measure, and derived columns.
+- Forecasting is not provided.
+
 ### 8.5 Visualizations
 
 Support six Plotly chart types:

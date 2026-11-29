@@ -203,6 +203,28 @@ def group_counts(input_rows: int, groups: int) -> None:
     after.metric("Groups", f"{groups:,}", border=True)
 
 
+# --- Trend Analysis ------------------------------------------------------------------
+
+TREND_NOTES: Final = (
+    "Periods follow the date column's own time zone; weeks are ISO weeks (Monday to "
+    "Sunday) and quarters start in January. Every period between the first and last date "
+    "is listed: one with no rows says No data (counts 0, other measures missing), and the "
+    "first or last says Partial when the data begins or ends inside it. Rows without a "
+    "date are in no period. Percentage change divides by the absolute previous value and "
+    "is missing when that is 0. A moving average of N periods covers this period and the "
+    "N − 1 before it, and is missing until N values are available or when one is missing."
+)
+
+
+def trend_counts(input_rows: int, periods: int, empty: int, undated: int) -> None:
+    """Input rows, periods, periods without data, and rows without a date."""
+    cells = st.columns(4)
+    cells[0].metric("Input rows", f"{input_rows:,}", border=True)
+    cells[1].metric("Periods", f"{periods:,}", border=True)
+    cells[2].metric("Periods with no data", f"{empty:,}", border=True)
+    cells[3].metric("Rows without a date", f"{undated:,}", border=True)
+
+
 # --- Calculated Columns --------------------------------------------------------------
 
 CALCULATION_NOTES: Final = (

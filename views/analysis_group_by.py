@@ -7,10 +7,9 @@ Run is disabled; nothing falls back to another input.
 
 Draft settings are widgets; applied settings are the result's settings. Nothing runs
 until Run Group By is clicked, editing never changes the result, and a failed run keeps
-the previous result. Measures are rows with stable IDs under a dataset-scoped key, so
-adding or removing one never moves another's widgets; callbacks set widget values before
-widgets are drawn, and widgets get no defaults. A grouping column or measure that no
-longer fits the input stays as it is and is flagged.
+the previous result. Measures are the shared rows of ``views.analysis_measures`` (stable IDs
+under a dataset-scoped key). A grouping column or measure that no longer fits the input
+stays as it is and is flagged.
 
 The result shows its input rows and groups, the applied settings, provenance and
 freshness, and every row (paged with the Dataset Explorer); it can be saved as a named
@@ -23,14 +22,14 @@ from typing import Final
 import streamlit as st
 
 from core.analysis.aggregations import config_problems
-from core.common.aggregation_types import FUNCTIONS, AggFunction, GroupConfig, Measure
+from core.common.aggregation_types import GroupConfig
 from core.common.analysis_types import InputChoice, SourceRef, WorkArea
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.filter_types import ColumnInfo
 from state import session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components, explorer
-from views import analysis_outputs
+from views import analysis_measures, analysis_outputs
 
 DRAFT_KEY: Final = session_manager.dataset_scoped_key("analysis.group_by.draft")
 EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.group_by.export")
@@ -80,22 +79,7 @@ def render(store, selected: SourceRef, key: str) -> None:
 # --- Builder -------------------------------------------------------------------------
 
 
-def _draft(store) -> dict:
-    draft = store.get(DRAFT_KEY)
-    if draft is None:
-        draft = {"measures": [1], "next": 1}  # starts with one measure (Row count)
-        store[DRAFT_KEY] = draft
-    return draft
-
-
-def _new_id(store) -> int:
-    draft = _draft(store)
-    draft["next"] += 1
-    return draft["next"]
-
-
 def _render_builder(store, base: str, infos: dict[str, ColumnInfo], choice: InputChoice):
-    draft = _draft(store)
     state = st.session_state
     st.markdown("**Group by**")
     chosen = list(state.get(f"{base}.by", []))
@@ -106,24 +90,7 @@ def _render_builder(store, base: str, infos: dict[str, ColumnInfo], choice: Inpu
         key=f"{base}.by",
         placeholder="Choose one or more columns",
     )
-    st.markdown("**Measures**")
-    measures: list[Measure] = []
-    problems: list[str] = []
-    for number, row in enumerate(draft["measures"], start=1):
-        measure, problem = _measure_row(store, f"{base}.m{row}", row, infos)
-        if problem:
-            problems.append(f"Measure {number}: {problem}")
-        elif measure is not None:
-            measures.append(measure)
-    if not draft["measures"]:
-        st.caption("No measures yet.")
-    st.button(
-        "Add measure",
-        icon=":material/add:",
-        key=f"{base}.add",
-        on_click=_add_measure,
-        args=(store,),
-    )
+    measures, problems = analysis_measures.render_measures(store, DRAFT_KEY, base, infos)
     if not by:
         st.caption("Choose one or more columns to group by.")
         return None, problems
@@ -134,74 +101,11 @@ def _render_builder(store, base: str, infos: dict[str, ColumnInfo], choice: Inpu
     return (None, list(found)) if found else (config, [])
 
 
-def _measure_row(store, prefix: str, row: int, infos: dict[str, ColumnInfo]):
-    """One measure's widgets, and the measure (or why it is incomplete)."""
-    state = st.session_state
-    cells = st.columns([3, 3, 4, 1])
-    function = AggFunction(
-        cells[0].selectbox(
-            "Function",
-            tuple(AggFunction),
-            format_func=lambda f: AggFunction(f).label,
-            key=f"{prefix}.function",
-        )
-    )
-    column = None
-    problem = None
-    if function.needs_column:
-        fitting = [name for name, info in infos.items() if info.kind in FUNCTIONS[function]]
-        stored = state.get(f"{prefix}.column")
-        options = fitting + ([stored] if stored and stored not in fitting else [])
-        if options:
-            column = cells[1].selectbox(
-                "Column",
-                options,
-                format_func=lambda name: name if name in fitting else f"{name} (does not fit)",
-                key=f"{prefix}.column",
-            )
-            if column not in infos:
-                problem = f'column "{column}" is not in this input.'
-            elif column not in fitting:
-                problem = (
-                    f'{function.label} does not apply to "{column}" ({infos[column].kind.value}).'
-                )
-        else:
-            cells[1].caption("No column of this input fits.")
-            problem = f"no column of this input fits {function.label}."
-    else:
-        cells[1].caption("Counts every row.")
-    default = function.default_name(column)
-    name = cells[2].text_input(
-        "Output name", key=f"{prefix}.name", placeholder=default, max_chars=100
-    )
-    cells[3].button(
-        "",
-        icon=":material/close:",
-        key=f"{prefix}.remove",
-        help="Remove this measure",
-        on_click=_remove_measure,
-        args=(store, row),
-    )
-    if problem:
-        return None, problem
-    return Measure(function, column, name.strip() or default), None
-
-
 # --- Callbacks (run before the page is drawn) ----------------------------------------
 
 
-def _add_measure(store) -> None:
-    _draft(store)["measures"].append(_new_id(store))
-
-
-def _remove_measure(store, row: int) -> None:
-    rows = _draft(store)["measures"]
-    if row in rows:
-        rows.remove(row)
-
-
 def _clear_settings(store, base: str) -> None:
-    store[DRAFT_KEY] = {"measures": [], "next": _draft(store)["next"]}
+    analysis_measures.clear_measures(store, DRAFT_KEY)
     st.session_state[f"{base}.by"] = []
     st.session_state[f"{base}.input"] = InputChoice.SOURCE
 
@@ -213,19 +117,9 @@ def _reset_to_applied(store, base: str) -> None:
         return
     config = GroupConfig.from_config(summary.config)
     state = st.session_state
-    draft = {"measures": [], "next": _draft(store)["next"]}
-    store[DRAFT_KEY] = draft
     state[f"{base}.input"] = config.input
     state[f"{base}.by"] = list(config.by)
-    for measure in config.measures:
-        row = _new_id(store)
-        draft["measures"].append(row)
-        prefix = f"{base}.m{row}"
-        state[f"{prefix}.function"] = measure.function
-        if measure.column is not None:
-            state[f"{prefix}.column"] = measure.column
-        default = measure.function.default_name(measure.column)
-        state[f"{prefix}.name"] = "" if measure.name == default else measure.name
+    analysis_measures.load_measures(store, DRAFT_KEY, base, config.measures)
 
 
 # --- Actions and result --------------------------------------------------------------

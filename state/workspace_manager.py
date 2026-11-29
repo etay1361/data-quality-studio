@@ -54,6 +54,7 @@ from core.analysis.sources import (
     evaluate_freshness,
     result_status,
 )
+from core.analysis.trends import trend
 from core.cleaning.snapshots import frame_allocations, isolated_copy, make_snapshot
 from core.common.aggregation_types import GroupConfig
 from core.common.analysis_types import (
@@ -94,6 +95,7 @@ from core.common.exceptions import (
 )
 from core.common.filter_types import ColumnInfo, FilterConfig, SortKey
 from core.common.quality_types import SourceIdentity
+from core.common.trend_types import TrendConfig
 from state import dataset_manager, session_manager
 
 WORKSPACE_KEY: Final = session_manager.dataset_scoped_key("analysis.workspace")
@@ -979,6 +981,40 @@ def run_group_by(store: Store, selected: SourceRef, config: GroupConfig) -> Anal
             "input_rows": outcome.input_rows,
             "groups": outcome.groups,
             "unordered": outcome.unordered,
+        },
+    )
+
+
+def run_trend(store: Store, selected: SourceRef, config: TrendConfig) -> AnalysisResult:
+    """Compute the trend of what ``config.input`` names for the selected source, and keep
+    it as the Trend Analysis result.
+
+    The input is resolved as for Group By (``resolve_analysis_input``: the selected
+    source, or its current applied filters, never a fallback), so the result depends on
+    that exact input. Any failure raises and keeps the previous result unchanged.
+    """
+    if selected.kind is SourceKind.RESULT:
+        raise AnalysisConfigError(
+            "Trend Analysis reads a source (Original, Cleaned, the Enriched workspace, or a "
+            "saved table) or its applied filters, not another result directly."
+        )
+    table = resolve_analysis_input(store, selected, config.input)
+    outcome = trend(table.data, config)
+    return set_result(
+        store,
+        WorkArea.TRENDS,
+        table,
+        config=config.to_config(),
+        data=outcome.data,
+        label="Trend Analysis result",
+        details={
+            "input_rows": outcome.input_rows,
+            "undated_rows": outcome.undated_rows,
+            "periods": outcome.periods,
+            "empty_periods": outcome.empty_periods,
+            "partial_periods": list(outcome.partial_periods),
+            "zero_denominators": outcome.zero_denominators,
+            "zone": outcome.zone,
         },
     )
 
