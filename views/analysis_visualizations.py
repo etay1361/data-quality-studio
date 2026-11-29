@@ -481,7 +481,7 @@ def _render_result(store, selected: SourceRef, base: str, config: ChartConfig | 
     )
     data = workspace_manager.get_result_rows(store, WorkArea.VISUALIZATIONS, 0, summary.rows)
     details = dict(summary.details)
-    _draw(applied, data, details, key=f"{base}.figure.{summary.result_id}")
+    draw(applied, data, details, key=f"{base}.figure.{summary.result_id}")
     if applied.chart_type in (ChartType.BAR, ChartType.BOX) and details.get("categories"):
         _window_controls(store, base, details)
     st.caption(f"Applied: {components.literal(_describe(applied))}")
@@ -546,7 +546,7 @@ def _describe(config: ChartConfig) -> str:
     return " · ".join(parts)
 
 
-def _draw(config: ChartConfig, data: pd.DataFrame, details: dict, *, key: str) -> None:
+def draw(config: ChartConfig, data: pd.DataFrame, details: dict, *, key: str) -> None:
     """The figure (or why there is none) and what it leaves out, combines, or samples."""
     if config.chart_type is ChartType.DONUT and details.get("zero_total"):
         st.info(
@@ -707,7 +707,7 @@ def _render_saved(store, base: str) -> None:
     )
     analysis_ui.freshness_badge(status)
     analysis_ui.outdated_warning(status, what="This saved chart")
-    _draw(config, artifact.data, details, key=f"{base}.saved_figure.{chosen}")
+    draw(config, artifact.data, details, key=f"{base}.saved_figure.{chosen}")
     analysis_outputs.render_export(
         store,
         WorkArea.VISUALIZATIONS,

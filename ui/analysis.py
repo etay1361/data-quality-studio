@@ -17,6 +17,7 @@ import pandas as pd
 import streamlit as st
 
 from core.common.analysis_types import (
+    AnalysisUsage,
     ArtifactSummary,
     FreshnessStatus,
     ResultStatus,
@@ -69,11 +70,39 @@ def saved_results_frame(
             source,
             f"{artifact.rows:,} × {artifact.columns:,}",
             status.freshness.value,
+            f"{artifact.created_at:%Y-%m-%d %H:%M}",
         )
         for artifact, status, source in zip(artifacts, statuses, sources, strict=True)
     ]
     return pd.DataFrame(
-        rows, columns=["Name", "Type", "Work area", "Computed from", "Rows × columns", "Freshness"]
+        rows,
+        columns=[
+            "Name",
+            "Type",
+            "Work area",
+            "Computed from",
+            "Rows × columns",
+            "Freshness",
+            "Saved (UTC)",
+        ],
+    )
+
+
+def memory_usage(usage: AnalysisUsage) -> None:
+    """The analysis memory estimate against its budget, and what it holds."""
+    share = usage.retained_bytes / usage.max_retained_bytes if usage.max_retained_bytes else 0
+    st.progress(
+        min(1.0, share),
+        text=f"Analysis memory: about {components.format_file_size(usage.retained_bytes)} of "
+        f"{components.format_file_size(usage.max_retained_bytes)} "
+        f"({share:.0%}) · {usage.results:,} temporary "
+        + ("result" if usage.results == 1 else "results")
+        + f" · {usage.artifacts:,} saved · Enriched workspace: "
+        + ("yes" if usage.enriched else "none"),
+    )
+    st.caption(
+        "An estimate of the memory analysis keeps beyond Original and Cleaned, each shared "
+        "piece counted once; deleting a saved result frees only what nothing else shares."
     )
 
 

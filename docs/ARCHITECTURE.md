@@ -614,6 +614,11 @@ Cleaned is the default source.
 - State (`state/workspace_manager.py`): `chart_source_ref` (what a chart reads, without data; no fallback), `chart_status_input` (what its "another input" note compares with), `run_chart` (through `set_result`, so provenance, lineage, freshness, and the memory budget apply to the chart data and its details), `save_chart` (a `SavedArtifact` of kind chart: the result's snapshot, settings, details, and lineage), and `list_saved_charts`.
 - Presentation: `ui/visualizations.py` draws each type from its chart data with the shared Plotly styling and gives the browser-side PNG configuration; `views/analysis_visualizations.py` is the work area (builder, actions, result, window controls, chart data, saving, export, and the saved charts). Every work area now has its own view, so the page's generic placeholder panel (`ui.analysis.result_panel` and `not_available`) was removed.
 
+### 8.1g Saved Analysis Artifacts (Phase 5, Milestone 5.7)
+
+- State (`state/workspace_manager.py`): `rename_artifact` (replaces the artifact's name only; `_new_name` skips the artifact being renamed), `artifact_users` (a fixed-point walk over saved artifacts' provenance, the Enriched workspace's base and lineage, and results' lineage, by artifact ID and Enriched workspace ID), `deletion_impact` (those users and the memory released: the retained estimate with and without the artifact, so shared buffers are not counted as freed), `delete_artifact` (removes that artifact only), `get_artifact_rows` (an isolated page of a snapshot), and `dependency_label` (a dependency as recorded with what it is now). Freshness already follows saved artifacts by ID and reports a missing one as deleted, so rename and deletion need no change to provenance or to the evaluator.
+- Pages: `views/analysis_artifacts.py` (memory usage, overview with search and filters, details, rename, confirmed delete, snapshot or chart, and export through `views/analysis_outputs.py`), drawing charts with `views.analysis_visualizations.draw`; `ui.analysis.memory_usage` shows the estimate.
+
 ### 8.2 Temporary Results
 
 Filters, aggregations, calculated columns, and trends may create temporary analysis results.

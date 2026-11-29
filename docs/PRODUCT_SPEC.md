@@ -762,6 +762,13 @@ Deleting a source or calculated column must account for dependent artifacts.
 
 The application must never present an outdated result as current without a warning.
 
+#### Saved results management as implemented (Phase 5, Milestone 5.7)
+
+- The Analysis page's Saved results section manages every saved table and chart: the analysis memory estimate against its budget (with the numbers of temporary results and saved results, and whether there is an Enriched workspace), then every saved result (name, type, work area, what it was computed from as recorded, size, freshness, and when it was saved), searchable by name ignoring case and filtered by type, freshness, and work area.
+- One chosen result shows its metadata and ID, its freshness with every reason, what it was computed from (each dependency as recorded and what it is now: a dataset version, a saved table by its recorded name and its current name or "deleted", the Enriched workspace revision and its current one), the steps after that input, and everything that depends on it, directly or through other saved results and the Enriched workspace. Tables show their historical snapshot (paged) and charts are drawn again from their saved chart data and settings, never recalculated; both export as CSV or XLSX, and charts also as PNG from the figure in the browser.
+- Rename: a new name, unique ignoring case among saved results (a result may change the case of its own name). The result keeps its ID, snapshot, settings, and lineage, so nothing that depends on it changes or becomes Outdated; dependents keep the name they recorded, and their details show the current one.
+- Delete: asks first, naming every saved result, temporary result, and the Enriched workspace that depends on it (transitively), the analysis memory it frees (only memory nothing else shares), and whether it is the page's selected source. Only that result is deleted: its dependents keep their snapshots and are never deleted, recomputed, or relinked; their freshness says which saved table was deleted, through every level. A deleted table can no longer be chosen as a source: the page's source goes back to Cleaned, a chart that read it explains it and cannot be generated, and an Enriched workspace built on it is Outdated and cannot be regenerated. The memory estimate drops by exactly the memory freed.
+
 ### Analysis Decisions (approved for Phase 5)
 
 - Filters: one global AND or OR applies to all conditions; there are no nested groups. Draft filter settings are separate from applied filters: only running them applies them.

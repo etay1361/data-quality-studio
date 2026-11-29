@@ -482,6 +482,163 @@ def get_artifact(store: Mapping[str, Any], artifact_id: str) -> SavedArtifact:
     return _presented(artifact)
 
 
+# --- Saved artifact management ------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ArtifactUsers:
+    """What depends on a saved artifact, directly or through others (transitively)."""
+
+    artifacts: tuple[tuple[str, str], ...]  # (ID, name) of saved artifacts, in creation order
+    results: tuple[str, ...]  # work-area labels of temporary results
+    enriched: bool  # the Enriched workspace (its base or lineage)
+
+
+@dataclass(frozen=True)
+class DeletionImpact:
+    """What deleting a saved artifact affects. Nothing else is deleted, recomputed, or
+    relinked with it; its dependents keep their snapshots and become Outdated."""
+
+    artifact_id: str
+    name: str
+    users: ArtifactUsers
+    retained_bytes: int  # the analysis memory estimate now
+    freed_bytes: int  # how much less it would be without the artifact (shared memory stays)
+
+
+def get_artifact_rows(
+    store: Mapping[str, Any], artifact_id: str, start: int, stop: int
+) -> pd.DataFrame:
+    """An isolated copy of rows ``start`` to ``stop`` of a saved artifact (one page)."""
+    artifact = _workspace(store).artifact(artifact_id)
+    if artifact is None:
+        raise AnalysisSourceError("This saved result no longer exists.")
+    if not (0 <= start <= stop):
+        raise ValueError("rows need 0 <= start <= stop")
+    return isolated_copy(artifact.data.iloc[start:stop])
+
+
+def artifact_users(store: Mapping[str, Any], artifact_id: str) -> ArtifactUsers:
+    """Saved artifacts, temporary results, and the Enriched workspace that depend on the
+    artifact, directly or through other saved artifacts and the Enriched workspace."""
+    workspace = _workspace(store)
+    affected = {artifact_id}
+    enriched = workspace.enriched
+    state = {"enriched": False}
+
+    def depends(provenance: Provenance) -> bool:
+        for dependency in provenance.dependencies:
+            if isinstance(dependency, ArtifactDependency) and dependency.artifact_id in affected:
+                return True
+            if (
+                isinstance(dependency, EnrichedDependency)
+                and state["enriched"]
+                and dependency.workspace_id == enriched.workspace_id
+            ):
+                return True
+        return False
+
+    changed = True
+    while changed:  # lineage is acyclic: each pass adds at least one dependent or stops
+        changed = False
+        if (
+            enriched is not None
+            and not state["enriched"]
+            and (
+                enriched.base == SourceRef.saved_table(artifact_id) or depends(enriched.provenance)
+            )
+        ):
+            state["enriched"] = changed = True
+        for other in workspace.artifacts:
+            if other.artifact_id not in affected and depends(other.provenance):
+                affected.add(other.artifact_id)
+                changed = True
+    return ArtifactUsers(
+        artifacts=tuple(
+            (a.artifact_id, a.name)
+            for a in workspace.artifacts
+            if a.artifact_id in affected and a.artifact_id != artifact_id
+        ),
+        results=tuple(r.area.label for r in workspace.results if depends(r.lineage)),
+        enriched=state["enriched"],
+    )
+
+
+def deletion_impact(store: Mapping[str, Any], artifact_id: str) -> DeletionImpact:
+    """What deleting the artifact would affect, and the memory it would release."""
+    workspace = _workspace(store)
+    artifact = workspace.artifact(artifact_id)
+    if artifact is None:
+        raise AnalysisSourceError("This saved result no longer exists.")
+    retained = _retained_bytes(store, workspace)
+    without = dataclasses.replace(
+        workspace, artifacts=tuple(a for a in workspace.artifacts if a.artifact_id != artifact_id)
+    )
+    return DeletionImpact(
+        artifact_id=artifact_id,
+        name=artifact.name,
+        users=artifact_users(store, artifact_id),
+        retained_bytes=retained,
+        freed_bytes=max(0, retained - _retained_bytes(store, without)),
+    )
+
+
+def delete_artifact(store: Store, artifact_id: str) -> str:
+    """Delete one saved artifact and return its name.
+
+    Only that artifact is removed. Results, saved artifacts, and the Enriched workspace
+    that depend on it keep their snapshots and are never deleted, recomputed, or
+    relinked; their freshness reports the deletion ("... it used was deleted").
+    """
+    workspace = _workspace(store)
+    artifact = workspace.artifact(artifact_id)
+    if artifact is None:
+        raise AnalysisSourceError("This saved result no longer exists.")
+    store[WORKSPACE_KEY] = dataclasses.replace(
+        workspace, artifacts=tuple(a for a in workspace.artifacts if a.artifact_id != artifact_id)
+    )
+    return artifact.name
+
+
+def rename_artifact(store: Store, artifact_id: str, name: str) -> SavedArtifact:
+    """Give a saved artifact a new name (unique ignoring case; a change of case of its own
+    name is allowed). Its ID, snapshot, settings, and lineage are unchanged, so nothing
+    that depends on it changes; dependents record the name it had when they were made."""
+    workspace = _workspace(store)
+    artifact = workspace.artifact(artifact_id)
+    if artifact is None:
+        raise AnalysisSourceError("This saved result no longer exists.")
+    new = _new_name(workspace, name, renaming=artifact_id)
+    if new == artifact.name:
+        return _presented(artifact)
+    renamed = dataclasses.replace(artifact, name=new)
+    artifacts = tuple(renamed if a.artifact_id == artifact_id else a for a in workspace.artifacts)
+    store[WORKSPACE_KEY] = dataclasses.replace(workspace, artifacts=artifacts)
+    return _presented(renamed)
+
+
+def dependency_label(store: Mapping[str, Any], dependency: object) -> str:
+    """A dependency as recorded, with what it is now (renamed, deleted, or rebuilt)."""
+    workspace = _workspace(store)
+    if isinstance(dependency, DatasetDependency):
+        return dependency.identity.label
+    if isinstance(dependency, ArtifactDependency):
+        current = workspace.artifact(dependency.artifact_id)
+        if current is None:
+            return f"Saved table “{dependency.name}” (deleted)"
+        if current.name != dependency.name:
+            return f"Saved table “{dependency.name}” (now named “{current.name}”)"
+        return f"Saved table “{dependency.name}”"
+    if isinstance(dependency, EnrichedDependency):
+        enriched = workspace.enriched
+        if enriched is None or enriched.workspace_id != dependency.workspace_id:
+            return f"Enriched workspace, revision {dependency.revision} (removed)"
+        if enriched.revision != dependency.revision:
+            return f"Enriched workspace, revision {dependency.revision} (now {enriched.revision})"
+        return f"Enriched workspace, revision {dependency.revision}"
+    return f"{dependency.area.label} result"
+
+
 # --- Enriched workspace (foundation; calculated columns follow) ----------------------
 
 
@@ -1267,7 +1424,9 @@ def _presented(item: Any) -> Any:
     return dataclasses.replace(item, data=isolated_copy(item.data))
 
 
-def _new_name(workspace: AnalysisWorkspace, name: str) -> str:
+def _new_name(workspace: AnalysisWorkspace, name: str, *, renaming: str | None = None) -> str:
+    """A valid name, unique ignoring case; ``renaming`` is the artifact being renamed,
+    which may keep its own name in another case."""
     cleaned = name.strip() if isinstance(name, str) else ""
     if not cleaned:
         raise ArtifactNameError("Give the saved result a name.")
@@ -1275,8 +1434,19 @@ def _new_name(workspace: AnalysisWorkspace, name: str) -> str:
         raise ArtifactNameError(
             f"Names have at most {MAX_NAME_LENGTH} characters; this one has {len(cleaned)}."
         )
-    if any(a.name.casefold() == cleaned.casefold() for a in workspace.artifacts):
-        raise ArtifactNameError(f'A saved result named "{cleaned}" already exists.')
+    clash = next(
+        (
+            a
+            for a in workspace.artifacts
+            if a.name.casefold() == cleaned.casefold() and a.artifact_id != renaming
+        ),
+        None,
+    )
+    if clash is not None:
+        same = (
+            "" if clash.name == cleaned else f' ("{clash.name}"; names are compared ignoring case)'
+        )
+        raise ArtifactNameError(f'A saved result named "{cleaned}" already exists{same}.')
     return cleaned
 
 

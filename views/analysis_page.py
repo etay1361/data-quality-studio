@@ -18,6 +18,7 @@ from state import dataset_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components
 from views import (
+    analysis_artifacts,
     analysis_calculated,
     analysis_filters,
     analysis_group_by,
@@ -44,7 +45,7 @@ def render() -> None:
         with st.expander(area.label, key=f"{key}.area.{area.value}"):
             _render_area(store, area, selected, key)
     st.subheader("Saved results")
-    _render_saved(store)
+    analysis_artifacts.render(store, selected, key)
 
 
 def _render_source(store, key: str) -> SourceRef:
@@ -78,13 +79,6 @@ def _render_area(store, area: WorkArea, selected: SourceRef, key: str) -> None:
         WorkArea.VISUALIZATIONS: analysis_visualizations,
     }
     views[area].render(store, selected, key)
-
-
-def _render_saved(store) -> None:
-    artifacts = workspace_manager.list_artifact_summaries(store)  # no data is copied
-    statuses = [workspace_manager.freshness(store, a.provenance) for a in artifacts]
-    sources = [workspace_manager.provenance_label(a.provenance) for a in artifacts]
-    analysis_ui.saved_results(artifacts, statuses, sources)
 
 
 if __name__ == "__main__":
