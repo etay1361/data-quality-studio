@@ -703,6 +703,16 @@ High-cardinality categories must be handled transparently through appropriate To
 
 Do not silently omit categories.
 
+#### Numbers at the limits (Phase 5, Milestone 5.8)
+
+- Exact decimals are summed with every digit kept (no 28-digit rounding), and their median is exact; Average and Standard deviation of exact decimals use 28 significant digits, as before.
+- Whole numbers beyond the floating-point range (about 1.8 × 10^308): Group By's Average, Median, and Standard deviation of such a column are decimals with 28 significant digits (for every group of that column, so its type stays one); Sum, Minimum, and Maximum stay exact. Trend Analysis keeps their changes exact, divides them exactly before rounding a percentage once, and averages them as decimals. Calculated Columns divide them exactly before rounding once; a quotient too large for floating point is missing and counted. Charts keep them exactly in the chart data; values that cannot be drawn (too large for floating point) are left out of histograms, box charts, scatter charts, and number axes and counted with the reason, and donut shares are divided exactly.
+- Floating-point values never overflow on the way to a result that floating point can hold: Group By's Sum, Average, Median, and Standard deviation of a group whose fast result overflowed are computed again exactly and rounded once (the average of 1e308 and 1e308 is 1e308; the sum 1e308 + 1e308 − 1e308 is 1e308 in any order). Policy: a result beyond the floating-point range (the sum 1e308 + 1e308), or of a group holding an infinite value, is missing, never infinite; Minimum and Maximum return values as stored.
+- Whole numbers above 2^53 (which floating point cannot all hold exactly) get Average, Median, and Standard deviation computed exactly and rounded once, in Group By and in moving averages (the deviation of 2^62 + 1 and 2^62 + 3 is √2, not 0).
+- Trend Analysis computes each change and each percentage change independently, exactly, and rounds it once: 1e307 to 2e307 is +100% and 1e308 to −1e308 is −200%, although the change −2e308 itself is beyond floating point and missing. A moving average that would overflow is computed exactly.
+- Donut shares are each value divided by the exact total, rounded once: finite and correct for any finite values, even when the total exceeds floating point.
+- Bar and Line values that cannot be drawn (beyond floating point) are counted in a warning under the figure; the chart data holds them exactly.
+
 #### Visualizations as implemented (Phase 5, Milestone 5.6)
 
 - Chart data: every chart is computed into one bounded table on the server (its chart data), which the figure is drawn from, which users see and export (CSV/XLSX) as the chart's underlying data, and which a saved chart keeps with its exact settings and counts, so a historical figure is drawn again from it, never from current data. Each row says whether a category, series, or group is a real value, the missing-value group, or Other ("Category kind", "Series kind", "Group kind"), so a real value written "Other" or "(missing)" is never taken for a synthetic group; a synthetic label equal to a real one gets " [group]" appended, and repeated real labels are numbered.

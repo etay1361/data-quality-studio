@@ -442,6 +442,10 @@ def _numbers(calc: Calculation, operands: Sequence[object], rows: int):
     if mode == "float":
         return _float_numbers(calc, operands, rows, missing, counts), counts
     if mode == "integer" and op in (Operation.DIVIDE, Operation.PERCENT_OF):
+        if any(isinstance(o, _Column) and o.series.dtype == object for o in operands) or any(
+            isinstance(o, int) and abs(o) >= 2**53 for o in operands
+        ):  # Python whole numbers: divided exactly, then rounded once (or too large)
+            return _python_numbers(calc, operands, rows, missing, counts, mode), counts
         return _float_numbers(calc, operands, rows, missing, counts), counts
     if mode == "integer" and op is not Operation.POWER:
         vectorized = _int64_numbers(calc, operands, rows, missing, counts)
@@ -454,9 +458,19 @@ def _float_array(operand: object, rows: int) -> np.ndarray:
     if isinstance(operand, _Column):
         series = operand.series
         if series.dtype == object:
-            return np.array([np.nan if pd.isna(v) else float(v) for v in series], dtype=np.float64)
+            return np.array(
+                [np.nan if pd.isna(v) else _to_float(v) for v in series], dtype=np.float64
+            )
         return series.to_numpy(dtype=np.float64, na_value=np.nan)
-    return np.full(rows, float(operand), dtype=np.float64)
+    return np.full(rows, _to_float(operand), dtype=np.float64)
+
+
+def _to_float(value: object) -> float:
+    """A number as floating point; one too large for it is infinite (then missing)."""
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf if value > 0 else -math.inf
 
 
 def _float_numbers(calc, operands, rows, missing, counts) -> pd.Series:
@@ -606,7 +620,7 @@ def _python_numbers(calc, operands, rows, missing, counts, mode) -> pd.Series:
     counts["invalid"] = invalid
     if decimal:
         return _decimal_column(out)
-    if negative_power:
+    if negative_power or op in (Operation.DIVIDE, Operation.PERCENT_OF):
         return pd.Series([np.nan if v is None else float(v) for v in out], dtype=np.float64)
     return _whole_column(out, np.array([v is None for v in out], dtype=bool))
 
@@ -628,6 +642,12 @@ def _integer_op(calc: Calculation, args: list, negative_power: bool) -> object:
         return -a
     if op is Operation.ABSOLUTE:
         return abs(a)
+    if op in (Operation.DIVIDE, Operation.PERCENT_OF):
+        if args[1] == 0:
+            raise ZeroDivisionError
+        scale = 100 if op is Operation.PERCENT_OF else 1
+        result = a * scale / args[1]  # exact true division of whole numbers, one rounding
+        return result if math.isfinite(result) else None
     exponent = args[1]  # POWER
     if exponent < 0:
         if a == 0:

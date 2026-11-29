@@ -563,6 +563,15 @@ def draw(config: ChartConfig, data: pd.DataFrame, details: dict, *, key: str) ->
             config=charts_ui.png_config(config.display_title),
             key=key,
         )
+        undrawn = charts_ui.undrawn_values(config, data)
+        if undrawn:
+            st.warning(
+                f"{_count(undrawn, 'value')} cannot be drawn (too large for floating point, or "
+                "not finite), so the figure leaves "
+                + ("it" if undrawn == 1 else "them")
+                + " out. The chart data holds every value exactly.",
+                icon=":material/visibility_off:",
+            )
     for kind, text in _notes(config, details):
         (st.warning if kind == "warning" else st.caption)(text)
 

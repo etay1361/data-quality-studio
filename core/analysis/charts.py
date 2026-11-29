@@ -39,6 +39,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from typing import Any, Final
 
 import numpy as np
@@ -310,6 +311,8 @@ def _number(value: object) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
+    except OverflowError:  # a whole number beyond floating point: infinite (not finite)
+        return math.inf if value > 0 else -math.inf
     return None if math.isnan(number) else number
 
 
@@ -477,11 +480,13 @@ def _donut(reader: _Reader, config: ChartConfig) -> ChartOutcome:
     selection = _select(groups, keep, other=True)
     slices = _measure_values(reader.column, selection.codes, len(selection.labels), measure)
     present = [v for v in slices if v is not None]
-    total = (
-        sum(present, Decimal(0)) if any(isinstance(v, Decimal) for v in present) else sum(present)
-    )
-    zero_total = not present or total == 0
-    shares = [None if v is None or zero_total else float(v) / float(total) * 100 for v in slices]
+    exact = sum((Fraction(v) for v in present), Fraction(0))  # the whole total, exactly
+    zero_total = not present or exact == 0
+    shares = [None if v is None or zero_total else _share(v, exact) for v in slices]
+    try:
+        total = float(exact)  # for the details only
+    except OverflowError:
+        total = None
     table = {
         "Category": selection.labels,
         "Category kind": selection.kinds,
@@ -495,32 +500,29 @@ def _donut(reader: _Reader, config: ChartConfig) -> ChartOutcome:
         "left_out_categories": 0,
         "no_value_categories": sum(v is None for v in slices),
         "zero_total": bool(zero_total),
-        "total": _jsonable(total) if present else None,
+        "total": total if present else None,
         "unordered": groups.unordered,
         "category_order": [*selection.labels],
     }
     return ChartOutcome(_frame(table), details)
 
 
+def _share(value: object, total: Fraction) -> float:
+    """value / total × 100, computed exactly and rounded once: finite and correct for
+    any finite values, even when the total itself is beyond floating point."""
+    return float(Fraction(value) * 100 / total)
+
+
 def _plain_column(values: list) -> pd.Series:
     present = [v for v in values if v is not None]
-    if present and all(
-        isinstance(v, int | np.integer) and not isinstance(v, bool) for v in present
-    ):
+    whole = all(isinstance(v, int | np.integer) and not isinstance(v, bool) for v in present)
+    if present and whole and all(-(2**63) <= int(v) < 2**63 for v in present):
         return pd.Series(pd.array([None if v is None else int(v) for v in values], dtype="Int64"))
+    if present and whole:  # beyond 64 bits: exact Python whole numbers
+        return pd.Series(values, dtype=object)
     if any(isinstance(v, Decimal) for v in present):
         return pd.Series(values, dtype=object)
     return pd.Series([np.nan if v is None else float(v) for v in values], dtype=np.float64)
-
-
-def _jsonable(value: object) -> object:
-    if isinstance(value, np.integer):
-        return int(value)
-    if isinstance(value, np.floating):
-        return float(value)
-    if isinstance(value, Decimal):
-        return str(value)
-    return value
 
 
 # --- Line ----------------------------------------------------------------------------
@@ -558,7 +560,7 @@ def _line(reader: _Reader, config: ChartConfig) -> ChartOutcome:
     details = {
         "charted_rows": len(rows),
         "excluded_rows": len(x) - len(rows),
-        "excluded_reason": "a missing or non-finite x value",
+        "excluded_reason": "a missing, non-finite, or too large x value",
         "points": len(grouped),
         "series": len(series.labels) if series is not None else 0,
         "series_in_other": series.other_groups if series is not None else 0,
@@ -664,7 +666,7 @@ def _scatter(reader: _Reader, config: ChartConfig) -> ChartOutcome:
     details = {
         "eligible_rows": len(eligible),
         "excluded_rows": len(x) - len(eligible),
-        "excluded_reason": "a missing or non-finite x or y value",
+        "excluded_reason": "a missing, non-finite, or too large x or y value",
         "shown_points": len(shown),
         "sampled": bool(sampled),
         "seed": SAMPLE_SEED,
@@ -727,7 +729,7 @@ def _histogram(reader: _Reader, config: ChartConfig) -> ChartOutcome:
     details = {
         "charted_rows": len(values),
         "excluded_rows": excluded,
-        "excluded_reason": "a missing or non-finite value",
+        "excluded_reason": "a missing, non-finite, or too large value",
         "bins": len(labels),
         "constant": bool(len(values) and values.min() == values.max()),
     }
@@ -849,7 +851,7 @@ def _box(reader: _Reader, config: ChartConfig) -> ChartOutcome:
         "charted_rows": int((finite & (selection.codes >= 0)).sum()),
         "left_out_rows": int((finite & (selection.codes < 0)).sum()),
         "excluded_rows": excluded,
-        "excluded_reason": "a missing or non-finite value",
+        "excluded_reason": "a missing, non-finite, or too large value",
         "outliers_total": total,
         "outliers_shown": len(outliers),
         "category_order": [*selection.labels],

@@ -64,9 +64,9 @@ def _floats(values) -> list:
     for value in values:
         try:
             number = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # too large values are not drawn
             number = math.nan
-        out.append(None if math.isnan(number) else number)
+        out.append(None if math.isnan(number) or math.isinf(number) else number)
     return out
 
 
@@ -105,6 +105,23 @@ def figure(config: ChartConfig, data: pd.DataFrame, details: dict) -> go.Figure:
         ChartType.DONUT: _donut,
     }[config.chart_type]
     return build(config, data, details)
+
+
+def undrawn_values(config: ChartConfig, data: pd.DataFrame) -> int:
+    """Bar and Line values that exist but cannot be drawn (beyond floating point, or not
+    finite), so the page can say so instead of leaving them out silently."""
+    if config.chart_type not in (ChartType.BAR, ChartType.LINE):
+        return 0
+    name = _measure_name(config)
+    if name not in data.columns:
+        return 0
+    values = data[name]
+    present = [
+        v
+        for v in values
+        if not (v is None or v is pd.NA or (isinstance(v, float) and math.isnan(v)))
+    ]
+    return sum(1 for drawn in _floats(present) if drawn is None)
 
 
 def _measure_name(config: ChartConfig) -> str:
@@ -282,7 +299,7 @@ def _donut(config: ChartConfig, data: pd.DataFrame, details: dict) -> go.Figure:
     fig = go.Figure()
     fig.add_pie(
         labels=[escape_label(c) for c in shown["Category"]],
-        values=_floats(shown[measure]),
+        values=_floats(shown["Share (%)"]),  # shares are always drawable
         hole=0.55,
         sort=False,
         direction="clockwise",

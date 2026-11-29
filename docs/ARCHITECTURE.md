@@ -619,6 +619,11 @@ Cleaned is the default source.
 - State (`state/workspace_manager.py`): `rename_artifact` (replaces the artifact's name only; `_new_name` skips the artifact being renamed), `artifact_users` (a fixed-point walk over saved artifacts' provenance, the Enriched workspace's base and lineage, and results' lineage, by artifact ID and Enriched workspace ID), `deletion_impact` (those users and the memory released: the retained estimate with and without the artifact, so shared buffers are not counted as freed), `delete_artifact` (removes that artifact only), `get_artifact_rows` (an isolated page of a snapshot), and `dependency_label` (a dependency as recorded with what it is now). Freshness already follows saved artifacts by ID and reports a missing one as deleted, so rename and deletion need no change to provenance or to the evaluator.
 - Pages: `views/analysis_artifacts.py` (memory usage, overview with search and filters, details, rename, confirmed delete, snapshot or chart, and export through `views/analysis_outputs.py`), drawing charts with `views.analysis_visualizations.draw`; `ui.analysis.memory_usage` shows the estimate.
 
+### 8.1h Analysis integration (Phase 5, Milestone 5.8)
+
+- End-to-end tests (`tests/integration/test_analysis_end_to_end.py`) run one realistic workflow through the managers (Import, Cleaning, Enriched columns feeding Filters, Group By, Trend Analysis, and Visualizations, saving, renaming, exporting, Reset, regeneration, deletion, replacement) and render the whole Analysis page with all of it in place; `tests/unit/test_analysis_precision.py` covers numbers at the limits across the engines.
+- Exact decimal sums and medians in `aggregations._reduce` use an unlimited-precision context; statistics of whole numbers beyond floating point switch the column to decimals. `trends`, `calculations`, and `charts` convert to floating point only where it cannot overflow, or treat overflow as a missing, counted value.
+
 ### 8.2 Temporary Results
 
 Filters, aggregations, calculated columns, and trends may create temporary analysis results.

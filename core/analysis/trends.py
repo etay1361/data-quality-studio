@@ -40,6 +40,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal
+from fractions import Fraction
 from typing import Final
 
 import numpy as np
@@ -70,6 +71,7 @@ _KEY: Final = "\x00period"  # the period number while grouping (never a user's c
 _EXACT: Final = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN)
 _ROUNDED: Final = Context(prec=28)
 _TEXT: Final = pd.StringDtype(na_value=np.nan)
+_FLOAT_LIMIT: Final = 2**1023  # whole numbers from here on may not fit floating point
 
 
 @dataclass(frozen=True, eq=False)
@@ -356,18 +358,27 @@ def _changes(series: pd.Series) -> tuple[pd.Series, pd.Series, int]:
             continue
         if kind == "decimal":
             difference = _EXACT.subtract(Decimal(current), Decimal(previous))
-        else:
-            difference = current - previous
-        changes.append(difference)
+            changes.append(difference)
+            if previous == 0:
+                zeros += 1
+                percents.append(None)
+            else:
+                base = _EXACT.abs(Decimal(previous))
+                percents.append(_ROUNDED.multiply(_ROUNDED.divide(difference, base), Decimal(100)))
+            continue
+        if not (_finite(current) and _finite(previous)):
+            changes.append(None)  # an infinite value: no finite change
+            percents.append(None)
+            continue
+        # The change and the percentage are each computed exactly (as fractions) and
+        # rounded once, so neither overflows on the way to a representable result.
+        exact = Fraction(current) - Fraction(previous)
+        changes.append(int(exact) if kind == "integer" else _rounded(exact))
         if previous == 0:
             zeros += 1
             percents.append(None)
-        elif kind == "decimal":
-            base = _EXACT.abs(Decimal(previous))
-            percents.append(_ROUNDED.multiply(_ROUNDED.divide(difference, base), Decimal(100)))
         else:
-            percent = difference * 100 / abs(previous)
-            percents.append(float(percent) if math.isfinite(percent) else None)
+            percents.append(_rounded(exact * 100 / abs(Fraction(previous))))
     changes = changes[: len(values)]
     percents = percents[: len(values)]
     return (
@@ -379,18 +390,44 @@ def _changes(series: pd.Series) -> tuple[pd.Series, pd.Series, int]:
 
 def _moving_average(series: pd.Series, window: int) -> pd.Series:
     values = [_plain(v) for v in series.to_numpy(dtype=object)]
-    if _kind(values) != "decimal":
+    beyond = any(isinstance(v, int) and abs(v) >= _FLOAT_LIMIT for v in values if v is not None)
+    if _kind(values) != "decimal" and not beyond:
         floats = pd.Series([np.nan if v is None else float(v) for v in values], dtype=np.float64)
-        return floats.rolling(window, min_periods=window).mean()
+        averages = floats.rolling(window, min_periods=window).mean()
+        large = any(isinstance(v, int) and abs(v) > 2**53 for v in values if v is not None)
+        for end in range(len(values)):  # exactly where floating point would be wrong
+            if large or (averages[end] == averages[end] and not math.isfinite(averages[end])):
+                part = values[max(0, end - window + 1) : end + 1]
+                complete = len(part) == window and all(v is not None for v in part)
+                finite = complete and all(_finite(v) for v in part)
+                averages[end] = (
+                    _rounded(sum(Fraction(v) for v in part) / window) if finite else None
+                )
+        return averages.astype(np.float64).where(np.isfinite(averages.astype(np.float64)))
     averages: list = []
     for end in range(len(values)):
         part = values[max(0, end - window + 1) : end + 1]
         if len(part) < window or any(v is None for v in part):
             averages.append(None)
         else:
-            total = sum((Decimal(v) for v in part), Decimal(0))
+            total = Decimal(0)
+            for value in part:  # the window's sum exactly, then one 28-digit division
+                total = _EXACT.add(total, Decimal(value))
             averages.append(_ROUNDED.divide(total, Decimal(window)))
     return _column(averages, "decimal")
+
+
+def _finite(value: object) -> bool:
+    """Whether a number is finite (whole numbers always are, whatever their size)."""
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def _rounded(value: Fraction) -> float | None:
+    """An exact value rounded once to floating point; None (missing) beyond its range."""
+    try:
+        return float(value)
+    except OverflowError:
+        return None
 
 
 def _column(values: list, kind: str) -> pd.Series:

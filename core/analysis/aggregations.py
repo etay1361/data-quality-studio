@@ -31,7 +31,8 @@ import math
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal
+from fractions import Fraction
 from typing import Final
 
 import numpy as np
@@ -49,8 +50,12 @@ from core.common.data_types import ColumnKind
 from core.common.exceptions import AnalysisConfigError
 from core.common.filter_types import ColumnInfo, SortKey
 
-_SAFE_INT_SUM: Final = float(2**62)  # below this, an int64 sum cannot have overflowed
+_SAFE_INT_SUM: Final = float(2**62)
+_EXACT_INT_FLOAT: Final = float(
+    2**53
+)  # whole numbers floating point holds exactly  # below this, an int64 sum cannot have overflowed
 _MISSING_KEY: Final = object()
+_EXACT_CONTEXT: Final = Context(prec=MAX_PREC, Emax=MAX_EMAX, Emin=MIN_EMIN)
 
 
 @dataclass(frozen=True, eq=False)
@@ -299,28 +304,60 @@ def _distinct(series: pd.Series, present: np.ndarray, ids, groups: int) -> pd.Se
 
 
 def _typed(function: AggFunction, series: pd.Series, ids, groups: int) -> pd.Series:
-    """Vectorized aggregation of a typed column (missing values skipped)."""
+    """Vectorized aggregation of a typed column (missing values skipped).
+
+    Exact instead where floating point would be wrong: statistics of whole numbers
+    beyond 2^53 (each value would be rounded first), and floating-point groups whose
+    result overflowed or is not finite (computed again exactly; see ``_reduce``).
+    """
     grouped = series.groupby(ids, sort=True)
     integers = pd.api.types.is_integer_dtype(series.dtype)
+    statistic = function in (AggFunction.MEAN, AggFunction.MEDIAN, AggFunction.STD)
+    present = ~np.asarray(series.isna(), dtype=bool)
+    if integers and statistic and len(series):
+        largest = series.astype("float64").abs().max()
+        if largest == largest and largest > _EXACT_INT_FLOAT:  # beyond 2^53
+            return _exact(function, series.to_numpy(dtype=object), present, ids, groups)
+    if function is AggFunction.SUM and integers:
+        bound = series.astype("float64").abs().groupby(ids, sort=True).sum()
+        if len(bound) and bound.max() >= _SAFE_INT_SUM:  # could overflow 64 bits
+            return _exact(function, series.to_numpy(dtype=object), present, ids, groups)
+    with np.errstate(over="ignore", invalid="ignore"):  # overflow is handled below
+        result = _vectorized(function, grouped)
+    result = result.reindex(range(groups)).reset_index(drop=True)
+    floats = pd.api.types.is_float_dtype(series.dtype)
+    if floats and function not in (AggFunction.MIN, AggFunction.MAX):
+        numbers = result.to_numpy(dtype=np.float64, na_value=np.nan)
+        counts = np.bincount(ids[present], minlength=groups)
+        needed = counts >= (2 if function is AggFunction.STD else 1)
+        redo = np.flatnonzero(~np.isfinite(numbers) & needed)
+        if len(redo):  # overflow or infinite values: computed again exactly
+            values = series.to_numpy(dtype=object)
+            members: dict[int, list] = {int(g): [] for g in redo}
+            for value, group in zip(values[present], ids[present], strict=True):
+                if int(group) in members:
+                    members[int(group)].append(_number(value))
+            result = result.astype(object)
+            for group, part in members.items():
+                result[group] = _reduce(function, part)
+            result = pd.Series(
+                [np.nan if v is None else float(v) for v in result], dtype=np.float64
+            )
+    return result
+
+
+def _vectorized(function: AggFunction, grouped) -> pd.Series:
     if function is AggFunction.SUM:
-        if integers:
-            bound = series.astype("float64").abs().groupby(ids, sort=True).sum()
-            if len(bound) and bound.max() >= _SAFE_INT_SUM:  # could overflow 64 bits
-                values = series.to_numpy(dtype=object)
-                present = ~np.asarray(series.isna(), dtype=bool)
-                return _exact(function, values, present, ids, groups)
-        result = grouped.sum(min_count=1)
-    elif function is AggFunction.MEAN:
-        result = grouped.mean()
-    elif function is AggFunction.MEDIAN:
-        result = grouped.median()
-    elif function is AggFunction.STD:
-        result = grouped.std(ddof=1)
-    elif function is AggFunction.MIN:
-        result = grouped.min()
-    else:
-        result = grouped.max()
-    return result.reindex(range(groups)).reset_index(drop=True)
+        return grouped.sum(min_count=1)
+    if function is AggFunction.MEAN:
+        return grouped.mean()
+    if function is AggFunction.MEDIAN:
+        return grouped.median()
+    if function is AggFunction.STD:
+        return grouped.std(ddof=1)
+    if function is AggFunction.MIN:
+        return grouped.min()
+    return grouped.max()
 
 
 def _exact(function: AggFunction, values: np.ndarray, present: np.ndarray, ids, groups: int):
@@ -328,7 +365,21 @@ def _exact(function: AggFunction, values: np.ndarray, present: np.ndarray, ids, 
     members: list[list] = [[] for _ in range(groups)]
     for value, group in zip(values[present], ids[present], strict=True):
         members[group].append(_number(value))
+    statistic = function in (AggFunction.MEAN, AggFunction.MEDIAN, AggFunction.STD)
+    if statistic and any(_beyond_float(v) for group in members for v in group):
+        # Whole numbers beyond floating point: the column's statistics as decimals.
+        members = [[Decimal(v) if isinstance(v, int) else v for v in group] for group in members]
     return _as_column([_reduce(function, group) for group in members])
+
+
+def _beyond_float(value: object) -> bool:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return False
+    try:
+        float(value)
+    except OverflowError:
+        return True
+    return False
 
 
 def _number(value: object) -> object:
@@ -348,20 +399,55 @@ def _reduce(function: AggFunction, values: list) -> object:
         return max(values)
     decimals = any(isinstance(v, Decimal) for v in values)
     if function is AggFunction.SUM:
-        if decimals:
-            return sum(values, Decimal(0))
+        if decimals:  # exactly: every digit kept
+            total = Decimal(0)
+            for value in values:
+                total = _EXACT_CONTEXT.add(total, Decimal(value))
+            return total
         if all(isinstance(v, int) for v in values):
             return sum(values)
-        return math.fsum(values)
+        if not all(math.isfinite(v) for v in values):
+            return None  # an infinite value: no finite sum
+        try:
+            return math.fsum(values)  # correctly rounded
+        except OverflowError:  # an intermediate or final sum beyond floating point
+            return _float(sum(Fraction(v) for v in values))
     if function is AggFunction.STD and len(values) < 2:
         return None
+    if any(isinstance(v, float) and not math.isfinite(v) for v in values):
+        return None  # an infinite value: no finite statistic
+    if function is AggFunction.MEDIAN and not decimals:  # the middle value(s), exactly
+        ordered = sorted(values)
+        middle = len(ordered) // 2
+        if len(ordered) % 2:
+            return float(ordered[middle])
+        return _float((Fraction(ordered[middle - 1]) + Fraction(ordered[middle])) / 2)
+    if function is AggFunction.MEDIAN and decimals:  # exactly: the middle value(s)
+        ordered = sorted(Decimal(v) for v in values)
+        middle = len(ordered) // 2
+        if len(ordered) % 2:
+            return ordered[middle]
+        pair = _EXACT_CONTEXT.add(ordered[middle - 1], ordered[middle])
+        return _EXACT_CONTEXT.divide(pair, Decimal(2))  # half of a decimal terminates
     reduce = {
         AggFunction.MEAN: statistics.mean,
         AggFunction.MEDIAN: statistics.median,
         AggFunction.STD: statistics.stdev,
     }[function]
-    result = reduce(values)
-    return result if decimals else float(result)
+    try:
+        result = reduce(values)  # statistics work with exact fractions inside
+    except OverflowError:
+        return None
+    return result if decimals else _float(result)
+
+
+def _float(value: object) -> float | None:
+    """A number rounded once to floating point; None (missing) when beyond its range."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _as_column(values: list) -> pd.Series:
