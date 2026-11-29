@@ -43,6 +43,7 @@ from core.analysis.calculations import (
     name_problems,
     rename_references,
 )
+from core.analysis.charts import chart_data
 from core.analysis.filters import apply_filters, column_infos, sort_order
 from core.analysis.sources import (
     EnrichedState,
@@ -82,6 +83,7 @@ from core.common.analysis_types import (
     WorkArea,
 )
 from core.common.calculation_types import Calculation
+from core.common.chart_types import ChartConfig, ChartSource, SourceChoice
 from core.common.data_types import DatasetSource
 from core.common.exceptions import (
     AnalysisConfigError,
@@ -1017,6 +1019,98 @@ def run_trend(store: Store, selected: SourceRef, config: TrendConfig) -> Analysi
             "zone": outcome.zone,
         },
     )
+
+
+# --- Visualizations ------------------------------------------------------------------
+
+
+def chart_source_ref(
+    store: Mapping[str, Any], selected: SourceRef, source: ChartSource
+) -> SourceRef:
+    """What a chart reads, without reading data: the selected source, its current
+    applied filters, the latest Group By or Trend Analysis result, or a saved table.
+    Raises ``AnalysisSourceError`` (with what to do) when it is not available; nothing
+    falls back to another input."""
+    choice = source.choice
+    if choice is SourceChoice.SOURCE:
+        return selected
+    if choice is SourceChoice.APPLIED_FILTERS:
+        return analysis_input_ref(store, selected, InputChoice.APPLIED_FILTERS)
+    if choice in (SourceChoice.GROUP_BY, SourceChoice.TRENDS):
+        area = WorkArea.GROUP_BY if choice is SourceChoice.GROUP_BY else WorkArea.TRENDS
+        result = _workspace(store).result(area)
+        if result is None:
+            raise AnalysisSourceError(f"There is no {area.label} result; run it first.")
+        return SourceRef.result(result.result_id)
+    artifact = _workspace(store).artifact(source.key)
+    if artifact is None or artifact.kind is not ArtifactKind.TABLE:
+        raise AnalysisSourceError("This saved table no longer exists.")
+    return SourceRef.saved_table(artifact.artifact_id)
+
+
+def chart_status_input(store: Mapping[str, Any], selected: SourceRef, source: ChartSource):
+    """The input a chart's "computed from another input" note compares with: the
+    selected source, or the result or saved table the chart reads by its own choice."""
+    if source.choice in (SourceChoice.SOURCE, SourceChoice.APPLIED_FILTERS):
+        return selected
+    if source.choice is SourceChoice.SAVED_TABLE:
+        return SourceRef.saved_table(source.key)
+    area = WorkArea.GROUP_BY if source.choice is SourceChoice.GROUP_BY else WorkArea.TRENDS
+    result = _workspace(store).result(area)
+    return selected if result is None else effective_input(result.lineage)
+
+
+def run_chart(store: Store, selected: SourceRef, config: ChartConfig) -> AnalysisResult:
+    """Generate the chart data of ``config`` and keep it as the Visualizations result.
+
+    The chart reads exactly what ``config.source`` names (``chart_source_ref``); its
+    result depends on that input, so a change upstream (including a new Group By or
+    Trend Analysis run) makes it Outdated. Any failure raises and keeps the previous
+    chart unchanged.
+    """
+    if selected.kind is SourceKind.RESULT:
+        raise AnalysisConfigError(
+            "Charts read a source (Original, Cleaned, the Enriched workspace, or a saved "
+            "table), its applied filters, or a work area's result chosen for the chart."
+        )
+    table = resolve_source(store, chart_source_ref(store, selected, config.source))
+    outcome = chart_data(table.data, config)
+    return set_result(
+        store,
+        WorkArea.VISUALIZATIONS,
+        table,
+        config=config.to_config(),
+        data=outcome.data,
+        label=f"{config.chart_type.label} chart",
+        details=outcome.details,
+    )
+
+
+def save_chart(store: Store, name: str) -> SavedArtifact:
+    """Save the latest chart as a named chart: its exact settings, chart data (the
+    figure's points, statistics, and counts), and lineage (durable). Saved charts are
+    never recalculated; any number can be kept."""
+    workspace = _workspace(store)
+    result = workspace.result(WorkArea.VISUALIZATIONS)
+    if result is None:
+        raise AnalysisSourceError("There is no chart to save; generate it first.")
+    artifact = SavedArtifact(
+        artifact_id=uuid.uuid4().hex,
+        name=_new_name(workspace, name),
+        kind=ArtifactKind.CHART,
+        area=WorkArea.VISUALIZATIONS,
+        provenance=result.lineage,
+        config={"settings": result.config, "details": result.details},
+        data=result.data,  # the result's snapshot: immutable, so shared
+        created_at=datetime.now(UTC),
+    )
+    _commit(store, dataclasses.replace(workspace, artifacts=(*workspace.artifacts, artifact)))
+    return _presented(artifact)
+
+
+def list_saved_charts(store: Mapping[str, Any]) -> tuple[ArtifactSummary, ...]:
+    """Saved charts without their data, in creation order."""
+    return tuple(a for a in list_artifact_summaries(store) if a.kind is ArtifactKind.CHART)
 
 
 def source_columns(store: Store, ref: SourceRef) -> tuple[ColumnInfo, ...]:

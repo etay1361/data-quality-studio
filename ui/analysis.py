@@ -25,9 +25,6 @@ from core.common.analysis_types import (
 from ui import components
 from ui.styles import STATUS_BADGE_COLORS
 
-PREVIEW_ROWS: Final = 10
-NOT_AVAILABLE: Final = "This work area is not available yet. Nothing is computed here."
-
 
 def freshness_badge(status: FreshnessStatus) -> None:
     if status.is_current:
@@ -56,44 +53,6 @@ def source_context(label: str, rows: int, columns: int, status: FreshnessStatus)
 
 def work_area_intro(area: WorkArea) -> None:
     st.caption(area.description)
-
-
-def not_available() -> None:
-    st.info(NOT_AVAILABLE, icon=":material/construction:")
-
-
-def result_panel(
-    label: str,
-    input_label: str,
-    rows: int,
-    columns: int,
-    preview: pd.DataFrame,
-    status: ResultStatus,
-) -> None:
-    """The latest result of a work area, with its input and how it relates to the page.
-
-    ``preview`` holds only the first rows; ``rows`` and ``columns`` give the full size.
-    """
-    st.markdown(f"**{components.literal(label)}**")
-    st.caption(
-        f"Computed from {components.literal(input_label)} · {rows:,} rows × {columns:,} columns"
-    )
-    freshness_badge(status.freshness)
-    outdated_warning(status.freshness, what="This result")
-    if status.other_input:
-        st.info(
-            f"This result was computed from {components.literal(input_label)}, not from the "
-            "source selected now. Run the work area again to use the selected source.",
-            icon=":material/swap_horiz:",
-        )
-    if status.settings_changed:
-        st.info(
-            "The settings changed since this result was computed. Run again to apply them.",
-            icon=":material/edit:",
-        )
-    st.dataframe(components.display_frame(preview))
-    if rows > len(preview):
-        st.caption(f"First {len(preview):,} of {rows:,} rows.")
 
 
 def saved_results_frame(

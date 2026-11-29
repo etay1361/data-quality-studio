@@ -607,6 +607,13 @@ Cleaned is the default source.
 - State (`state/workspace_manager.py`): `run_trend` refuses a temporary-result source, resolves the input with `resolve_analysis_input`, computes the trend, and keeps it with `details` (input rows, rows without a date, periods, periods without data, partial periods, zero denominators, time zone) through `set_result`, so provenance, freshness, the memory budget, and saving work as for the other work areas.
 - Pages: `views/analysis_trends.py`, and `views/analysis_measures.py`, the measure rows now shared by Group By and Trend Analysis (stable row IDs under each area's dataset-scoped draft key; the widget keys are unchanged).
 
+### 8.1f Visualizations (Phase 5, Milestone 5.6)
+
+- Contracts (`core/common/chart_types.py`): `ChartType`, `ChartSource` (`SourceChoice` and a saved table's ID), the option enums, and `ChartConfig` (every setting of a chart; `to_config` / `from_config`, `default_title`), with the limits (series, slices, scatter points, outliers, windows, bins).
+- Engine (`core/analysis/charts.py`, pure): `chart_problems` and `chart_data`, giving a bounded chart data table and its details (counts of rows left out, windows, Other, sampling, outliers, periods). Categories and series are grouped with `aggregations.group_ids` (now public; one key uses a 1-D unique, also speeding up Group By), measures and Other with `group_by` on group codes, date lines with `trends.trend`, sampling with a seeded NumPy generator, and statistics with NumPy. The input is only read.
+- State (`state/workspace_manager.py`): `chart_source_ref` (what a chart reads, without data; no fallback), `chart_status_input` (what its "another input" note compares with), `run_chart` (through `set_result`, so provenance, lineage, freshness, and the memory budget apply to the chart data and its details), `save_chart` (a `SavedArtifact` of kind chart: the result's snapshot, settings, details, and lineage), and `list_saved_charts`.
+- Presentation: `ui/visualizations.py` draws each type from its chart data with the shared Plotly styling and gives the browser-side PNG configuration; `views/analysis_visualizations.py` is the work area (builder, actions, result, window controls, chart data, saving, export, and the saved charts). Every work area now has its own view, so the page's generic placeholder panel (`ui.analysis.result_panel` and `not_available`) was removed.
+
 ### 8.2 Temporary Results
 
 Filters, aggregations, calculated columns, and trends may create temporary analysis results.

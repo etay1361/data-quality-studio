@@ -209,13 +209,23 @@ def group_by(data: pd.DataFrame, config: GroupConfig) -> GroupOutcome:
     return GroupOutcome(result, rows, groups, unordered and groups > 1)
 
 
+def group_ids(keys: Sequence[pd.Series]) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's group number (0, 1, ... in order of first appearance) and each group's
+    first row position, grouping exactly as ``group_by`` does (missing values one group;
+    true/false never with 1/0). Used by Visualizations for categories and series."""
+    return _group_ids(keys, len(keys[0]) if keys else 0)
+
+
 def _group_ids(keys: Sequence[pd.Series], rows: int) -> tuple[np.ndarray, np.ndarray]:
     """Each row's group number (0, 1, ... in order of first appearance) and each
     group's first row position."""
     if rows == 0:
         return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
     codes = np.column_stack([_codes(key) for key in keys])
-    _, first, inverse = np.unique(codes, axis=0, return_index=True, return_inverse=True)
+    if codes.shape[1] == 1:  # one key: a 1-D unique, much faster, the same groups
+        _, first, inverse = np.unique(codes[:, 0], return_index=True, return_inverse=True)
+    else:
+        _, first, inverse = np.unique(codes, axis=0, return_index=True, return_inverse=True)
     inverse = inverse.reshape(-1)
     # Number the groups by first appearance, so the fallback order is the data's order.
     rank = np.empty(len(first), dtype=np.int64)

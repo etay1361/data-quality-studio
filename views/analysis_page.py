@@ -2,9 +2,8 @@
 
 The page-wide primary source (Cleaned by default; Original, the Enriched workspace, or
 a saved table) with its context, the five work areas as collapsible sections, and the
-saved results. Work areas show their latest result with its input and status
-(``ui.analysis.result_panel``); until a work area can run, it says so and computes
-nothing. All state changes go through ``state.workspace_manager``.
+saved results. Each work area has its own view (``views.analysis_*``), which shows its
+latest result with its input and status. All state changes go through ``state.workspace_manager``.
 
 Widget keys include the dataset ID, so another dataset starts with Cleaned selected; a
 selected saved table that no longer exists falls back to Cleaned.
@@ -18,7 +17,13 @@ from core.common.analysis_types import SourceRef, WorkArea
 from state import dataset_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components
-from views import analysis_calculated, analysis_filters, analysis_group_by, analysis_trends
+from views import (
+    analysis_calculated,
+    analysis_filters,
+    analysis_group_by,
+    analysis_trends,
+    analysis_visualizations,
+)
 
 TITLE: Final = "Analysis"
 ICON: Final = ":material/analytics:"
@@ -65,32 +70,14 @@ def _render_source(store, key: str) -> SourceRef:
 
 def _render_area(store, area: WorkArea, selected: SourceRef, key: str) -> None:
     analysis_ui.work_area_intro(area)
-    if area is WorkArea.FILTERS:
-        analysis_filters.render(store, selected, key)
-        return
-    if area is WorkArea.GROUP_BY:
-        analysis_group_by.render(store, selected, key)
-        return
-    if area is WorkArea.CALCULATED_COLUMNS:
-        analysis_calculated.render(store, selected, key)
-        return
-    if area is WorkArea.TRENDS:
-        analysis_trends.render(store, selected, key)
-        return
-    summary = workspace_manager.get_result_summary(store, area)  # no data is copied
-    if summary is None:
-        analysis_ui.not_available()
-        return
-    status = workspace_manager.get_result_status(store, area, selected_input=selected)
-    preview = workspace_manager.get_result_preview(store, area, analysis_ui.PREVIEW_ROWS)
-    analysis_ui.result_panel(
-        summary.label,
-        workspace_manager.provenance_label(summary.provenance),
-        summary.rows,
-        summary.columns,
-        preview,
-        status,
-    )
+    views = {
+        WorkArea.FILTERS: analysis_filters,
+        WorkArea.GROUP_BY: analysis_group_by,
+        WorkArea.CALCULATED_COLUMNS: analysis_calculated,
+        WorkArea.TRENDS: analysis_trends,
+        WorkArea.VISUALIZATIONS: analysis_visualizations,
+    }
+    views[area].render(store, selected, key)
 
 
 def _render_saved(store) -> None:

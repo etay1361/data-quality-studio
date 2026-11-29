@@ -9,8 +9,11 @@ from streamlit.testing.v1 import AppTest
 
 from core.cleaning.duplicates import RemoveDuplicateRows
 from core.cleaning.pipeline import fingerprint
+from core.common.aggregation_types import AggFunction, Measure
 from core.common.analysis_types import SourceRef, WorkArea
+from core.common.chart_types import ChartConfig, ChartSource, ChartType, SourceChoice
 from core.common.data_types import ImportOptions
+from core.common.filter_types import FilterCondition, FilterConfig, FilterOperator
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
 
@@ -114,12 +117,11 @@ def test_the_five_work_areas_and_saved_results(page: AppTest) -> None:
     for work_area in WorkArea:
         section = area(page, work_area)
         assert work_area.description in text(section, "caption")
-        if work_area in (WorkArea.FILTERS, WorkArea.GROUP_BY, WorkArea.TRENDS):  # 5.2, 5.3, 5.5
-            assert "Nothing has been run yet" in text(section, "caption")
-        elif work_area is WorkArea.CALCULATED_COLUMNS:  # Milestone 5.4
-            assert "No Enriched workspace yet" in text(section, "caption")
-        else:
-            assert "not available yet" in text(section, "info")  # nothing computed, nothing fake
+        empty_state = {
+            WorkArea.CALCULATED_COLUMNS: "No Enriched workspace yet",
+            WorkArea.VISUALIZATIONS: "Nothing has been generated yet",
+        }.get(work_area, "Nothing has been run yet")
+        assert empty_state in text(section, "caption")  # nothing computed, nothing fake
     assert "Saved results" in [s.value for s in page.subheader]
     assert "No saved results yet" in text(page, "info")
 
@@ -134,13 +136,23 @@ def test_switching_source_and_new_cleaned_versions(page: AppTest) -> None:
     assert fingerprint(dataset_manager.get_original(page.session_state)) == original
 
 
+def chart(app: AppTest, source: ChartSource | None = None):
+    config = ChartConfig(
+        ChartType.BAR,
+        source or ChartSource(),
+        category="city",
+        measure=Measure(AggFunction.ROW_COUNT, None, "n"),
+    )
+    return workspace_manager.run_chart(Store(app.session_state), SourceRef.cleaned(), config)
+
+
 def test_a_result_shows_its_input_and_status(page: AppTest) -> None:
-    run(page, WorkArea.VISUALIZATIONS, SourceRef.cleaned())
+    chart(page)
     check(page.run())
     section = area(page, WorkArea.VISUALIZATIONS)
-    assert "Computed from Cleaned · v1 · 2 rows × 3 columns" in text(section, "caption")
-    assert "not available yet" not in text(section, "info")
-    assert len(section.dataframe) == 1
+    assert "Computed from Cleaned · v1" in text(section, "caption")
+    assert "Nothing has been generated yet" not in text(section, "caption")
+    assert len(section.get("plotly_chart")) == 1
     check(source_box(page).set_value(SourceRef.original()).run())
     info = text(area(page, WorkArea.VISUALIZATIONS), "info")
     assert "not from the source selected now" in info  # another input: said so
@@ -186,8 +198,10 @@ def test_a_selected_saved_table_that_disappears_falls_back_to_cleaned(page: AppT
 
 
 def test_a_result_on_the_selected_sources_filters_is_not_flagged(page: AppTest) -> None:
-    filters = run(page, WorkArea.FILTERS, SourceRef.cleaned())
-    run(page, WorkArea.VISUALIZATIONS, SourceRef.result(filters.result_id))
+    store = Store(page.session_state)
+    city = FilterConfig(conditions=(FilterCondition("city", FilterOperator.IS_NOT_MISSING),))
+    workspace_manager.run_filters(store, SourceRef.cleaned(), city)
+    chart(page, ChartSource(SourceChoice.APPLIED_FILTERS))
     check(page.run())
     section = area(page, WorkArea.VISUALIZATIONS)
     assert "Computed from Filters & Sorting result" in text(section, "caption")
