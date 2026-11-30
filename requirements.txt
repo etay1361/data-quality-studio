@@ -7,6 +7,9 @@ numpy~=2.5.4
 plotly~=7.1.0
 openpyxl~=3.1.5
 reportlab~=5.1.0
+# Right-to-left text in the PDF report (Milestone 6.3): the Unicode Bidirectional
+# Algorithm (python-bidi wraps the Rust unicode-bidi crate; LGPL-3.0; binary wheels).
+python-bidi~=0.6.12
 # Server-side PNG chart export (Milestone 6.2). Needs Chrome or Chromium on the server:
 # installed locally, or the chromium package from packages.txt on Streamlit Community Cloud.
 kaleido~=1.5.2

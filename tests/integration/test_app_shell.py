@@ -86,5 +86,6 @@ def test_status_reflects_an_imported_dataset(make_app: Callable[[], AppTest]) ->
     assert "No dataset loaded" not in sidebar_markdown(app)
     assert "` ecommerce_sample.csv `" in sidebar_markdown(app)
     assert "works on an imported dataset" not in main_markdown(app)
-    # Later phases are still honest about what is not implemented yet.
-    assert "not available in this build" in main_markdown(app)
+    # The page itself is shown for the loaded dataset: its exports and its report.
+    assert [s.value for s in app.subheader] == ["Datasets and saved tables", "Quality report"]
+    assert len(app.get("download_button")) >= 3  # CSV, XLSX, and the PDF report

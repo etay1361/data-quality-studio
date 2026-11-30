@@ -13,7 +13,13 @@ exported as they are, with a warning, and their file names end with "(Outdated)"
 Milestone 6.2: saved charts also offer a PNG image, drawn on the server with Kaleido
 from their saved chart data and settings (``core.exporting.chart_export``), never
 recalculated; where Kaleido or a browser is missing, it is not offered and the reason is
-shown. The PDF quality report follows in a later Phase 6 milestone.
+shown.
+
+Milestone 6.3: the PDF quality report, with any of its seven sections (all by default).
+Everything it describes is taken together when the page runs
+(``export_manager.report_inputs``), and the PDF is built from that snapshot when the
+button is clicked, never from the session; the page says what the report will label
+(Outdated or missing runs, text it cannot print as is) before it is downloaded.
 """
 
 from typing import Final
@@ -22,6 +28,8 @@ import pandas as pd
 import streamlit as st
 
 from core.common.exceptions import AnalysisError, ExportError
+from core.common.report_types import ALL_SECTIONS, ReportSection
+from core.exporting.pdf_report import PDF_MIME
 from state import dataset_manager, export_manager, session_manager
 from ui import analysis as analysis_ui
 from ui import components
@@ -57,12 +65,7 @@ def render() -> None:
     st.caption(f"{len(shown):,} of {len(items):,} exportable items shown.")
     if shown:
         _render_item(store, key, shown)
-    st.subheader("Quality report")
-    components.not_yet_available(
-        feature="The PDF quality report",
-        phase=6,
-        explanation="The report with its seven selectable sections arrives in the next milestone.",
-    )
+    _render_report(store, key)
 
 
 def _render_filters(key: str, items) -> list:
@@ -150,6 +153,47 @@ def _render_image(store, key: str, item) -> None:
         st.caption("PNG is not available: " + components.literal(" ".join(checked.problems)))
     else:
         analysis_ui.export_notes(checked.preflight.notes)
+
+
+def _render_report(store, key: str) -> None:
+    """The PDF quality report: its sections, what it will say about itself, its button."""
+    st.subheader("Quality report")
+    st.caption(
+        "A PDF describing the dataset and its quality: names, counts, and rates only, never "
+        "data rows or cell values. It describes the data as it is when this page was shown."
+    )
+    sections = st.multiselect(
+        "Sections",
+        ALL_SECTIONS,
+        default=list(ALL_SECTIONS),
+        format_func=lambda section: f"{section.number}. {ReportSection(section).label}",
+        key=f"{key}.report.sections",
+        help="The report keeps this order whatever order you choose them in.",
+    )
+    build = None
+    try:
+        inputs = export_manager.report_inputs(store)  # one consistent snapshot, not copied
+        checked = export_manager.report_check(inputs, sections)
+        if not checked.problems:
+            build = export_manager.report_downloader(inputs, sections)
+    except (AnalysisError, ExportError) as error:
+        st.caption(components.literal(str(error)))
+        return
+    st.download_button(
+        "Download PDF",
+        data=build if build is not None else b"",
+        file_name=checked.file_name,
+        mime=PDF_MIME,
+        key=f"{key}.report.download",
+        icon=":material/picture_as_pdf:",
+        disabled=build is None,
+        on_click="ignore",  # no rerun: the report is built from what is shown now
+        help="Builds the report on the server when you click and downloads it.",
+    )
+    if checked.problems:
+        st.caption("The report cannot be made: " + components.literal(" ".join(checked.problems)))
+    else:
+        analysis_ui.export_notes(checked.notes)
 
 
 if __name__ == "__main__":

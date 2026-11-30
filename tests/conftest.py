@@ -101,3 +101,47 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> Downloads:
 
     monkeypatch.setattr(MediaFileManager, "add_deferred", add_deferred)
     return recorder
+
+
+class ReportReader:
+    """Reads the PDF quality report (Milestone 6.3) without a PDF parser: its text from
+    the story of flowables it is drawn from, and its page count from the PDF itself."""
+
+    @staticmethod
+    def text(writer) -> str:
+        from reportlab.graphics.shapes import Drawing, String
+        from reportlab.platypus import Paragraph, Table
+
+        parts: list[str] = []
+
+        def walk(item) -> None:
+            if isinstance(item, Paragraph):
+                parts.append(item.getPlainText())
+            elif isinstance(item, Table):
+                for row in item._cellvalues:
+                    for cell in row:
+                        walk(cell)
+            elif isinstance(item, Drawing):
+                parts.extend(s.text for s in item.contents if isinstance(s, String))
+            elif isinstance(item, (list, tuple)):
+                for child in item:
+                    walk(child)
+            elif isinstance(item, str):
+                parts.append(item)
+
+        walk(writer.story)
+        return "\n".join(parts)
+
+    @staticmethod
+    def pages(pdf: bytes) -> int:
+        import re
+
+        assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")
+        pages = len(re.findall(rb"/Type /Page\b(?!s)", pdf))  # page objects are not compressed
+        assert [int(n) for n in re.findall(rb"/Count (\d+)", pdf)] == [pages]
+        return pages
+
+
+@pytest.fixture
+def report() -> type[ReportReader]:
+    return ReportReader

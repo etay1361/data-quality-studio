@@ -24,12 +24,18 @@ format under a dataset-scoped key (only small results are kept).
 
 Outdated artifacts can be exported, with a warning, and their file names end with
 "(Outdated)" (D3). Files hold data only (D4).
+
+The PDF quality report (Milestone 6.3) works the same way: ``report_inputs`` takes
+everything the report describes in one pass on the script thread (the stored frames,
+not copied; the latest quality and rule runs with their freshness; the cleaning
+history), and ``report_downloader`` builds the PDF from those inputs only, when the
+button is clicked. The PDF bytes are not kept by the application.
 """
 
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import PurePath
 from typing import Any, Final
 
@@ -45,9 +51,26 @@ from core.common.analysis_types import (
 from core.common.chart_types import ChartConfig
 from core.common.data_types import DatasetSource
 from core.common.exceptions import AnalysisSourceError, ExportError
+from core.common.quality_types import Freshness
+from core.common.report_types import ReportSection
 from core.exporting import chart_export, tabular_export
+from core.exporting.pdf_report import (
+    ReportInputs,
+    RuleInput,
+    RuleRunInput,
+    RunInput,
+    build_report,
+    text_preflight,
+)
+from core.exporting.report_text import report_font
 from core.exporting.tabular_export import ExportPreflight
-from state import dataset_manager, session_manager, workspace_manager
+from state import (
+    cleaning_manager,
+    dataset_manager,
+    quality_manager,
+    session_manager,
+    workspace_manager,
+)
 
 CHECK_KEY: Final = session_manager.dataset_scoped_key("export.checks")
 FORMATS: Final = {"csv": "CSV", "xlsx": "XLSX"}
@@ -304,6 +327,141 @@ def downloader(
             return tabular_export.build(data, name, fmt, sheet_name=sheet)
         except Exception:
             logger.exception("Generating the %s download of %s failed", fmt, token)
+            raise
+
+    return build
+
+
+# --- The PDF quality report (Milestone 6.3) ------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReportCheck:
+    """Whether the report can be made with these sections, its file name, and notes."""
+
+    file_name: str
+    problems: tuple[str, ...]
+    notes: tuple[str, ...]
+
+
+def report_inputs(store) -> ReportInputs:
+    """Everything the report describes, taken together now (one consistent snapshot):
+    the stored Original and Cleaned frames (immutable, not copied), the latest quality
+    run of each with its freshness and review statuses, every rule with its latest runs,
+    and the cleaning history. Read on the page's script thread only."""
+    dataset = dataset_manager.get_dataset(store)
+    versions = dataset_manager.get_versions(store)
+    metadata = dataset.metadata
+    runs = []
+    for source in (DatasetSource.CLEANED, DatasetSource.ORIGINAL):
+        run = quality_manager.get_run(store, source)
+        if run is None:
+            continue
+        reviews = quality_manager.review_states(store, run)
+        runs.append(
+            RunInput(
+                run=run,
+                current=quality_manager.freshness(store, run) is Freshness.CURRENT,
+                source_version=versions.cleaned
+                if source is DatasetSource.CLEANED
+                else versions.original,
+                review={
+                    tracked.finding_id: (state.status.value, state.changed_since_review)
+                    for tracked, state in zip(run.findings, reviews, strict=True)
+                },
+            )
+        )
+    rules = []
+    for rule in quality_manager.list_rules(store):
+        rule_runs = []
+        for source in (DatasetSource.CLEANED, DatasetSource.ORIGINAL):
+            rule_run = quality_manager.get_rule_run(store, rule.rule_id, source)
+            if rule_run is None:
+                continue
+            status = quality_manager.rule_freshness(store, rule_run)
+            rule_runs.append(
+                RuleRunInput(
+                    source_label=source.label,
+                    result=rule_run.result,
+                    run_at=rule_run.run_at,
+                    current=status.freshness is Freshness.CURRENT,
+                    outdated_reason=None if status.reason is None else status.reason.value,
+                )
+            )
+        rules.append(
+            RuleInput(
+                rule=rule,
+                validity=quality_manager.rule_validity(store, rule, DatasetSource.CLEANED),
+                runs=tuple(rule_runs),
+            )
+        )
+    return ReportInputs(
+        dataset_name=metadata.source_name,
+        file_type=metadata.file_type.value,
+        file_size=metadata.file_size_bytes,
+        dataset_id=metadata.dataset_id,
+        original=dataset.original,
+        cleaned=dataset.cleaned,
+        original_version=versions.original,
+        cleaned_version=versions.cleaned,
+        quality=tuple(runs),
+        rules=tuple(rules),
+        history=cleaning_manager.get_history(store),
+        snapshot_at=datetime.now(UTC),
+    )
+
+
+def report_file_name(inputs: ReportInputs) -> str:
+    stem = PurePath(inputs.dataset_name).stem or "dataset"
+    return f"{tabular_export.file_stem(f'{stem} quality report v{inputs.cleaned_version}')}.pdf"
+
+
+def report_check(inputs: ReportInputs, sections) -> ReportCheck:
+    """Problems that keep the report from being made, and what it will say about itself."""
+    chosen = [s for s in ReportSection if s in set(sections)]
+    problems = () if chosen else ("Choose at least one section.",)
+    notes = []
+    runs = {r.run.identity.source for r in inputs.quality}
+    if DatasetSource.CLEANED not in runs:
+        notes.append("No quality checks have been run on Cleaned: the report says so.")
+    notes += [
+        f"The latest quality run on {r.run.identity.source.label} is Outdated (version "
+        f"{r.run.identity.version}; now {r.source_version}): the report labels it so."
+        for r in inputs.quality
+        if not r.current
+    ]
+    text = text_preflight(inputs)
+    if text.reordered_texts:
+        notes.append(
+            "Names with right-to-left writing are printed in display order (Unicode "
+            "Bidirectional Algorithm)."
+        )
+    if text.missing_glyphs:
+        notes.append(
+            "Some characters in names cannot be drawn with the font on this server "
+            f"({report_font().family}) and will be printed as [?]; the report counts them."
+        )
+    if text.unshaped_texts:
+        notes.append(
+            "Some names are in a script that needs letter shaping and will be printed as "
+            "[text in an unsupported script]; the report counts them."
+        )
+    return ReportCheck(report_file_name(inputs), problems, tuple(notes))
+
+
+def report_downloader(inputs: ReportInputs, sections) -> Callable[[], bytes]:
+    """A callable that builds the report when the button is clicked, from ``inputs``
+    only (never the session). Raises ``ExportError`` now when it would be refused."""
+    problems = report_check(inputs, sections).problems
+    if problems:
+        raise ExportError(" ".join(problems))
+    chosen = tuple(s for s in ReportSection if s in set(sections))
+
+    def build() -> bytes:
+        try:
+            return build_report(inputs, chosen)
+        except Exception:
+            logger.exception("Generating the PDF report of %s failed", inputs.dataset_id)
             raise
 
     return build

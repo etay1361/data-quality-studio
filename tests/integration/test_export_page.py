@@ -1,4 +1,4 @@
-"""The Export page's tabular exports (Milestone 6.1, AppTest)."""
+"""The Export page: tables (6.1), chart images (6.2), and the PDF report (6.3), AppTest."""
 
 import re
 from collections.abc import Callable, MutableMapping
@@ -10,6 +10,7 @@ from core.cleaning.duplicates import RemoveDuplicateRows
 from core.common.analysis_types import SourceRef, WorkArea
 from core.common.data_types import ImportOptions
 from core.common.filter_types import FilterCondition, FilterConfig, FilterOperator
+from core.common.report_types import ReportSection
 from core.exporting import chart_export, tabular_export
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
@@ -91,7 +92,6 @@ def test_only_datasets_and_saved_artifacts_are_listed(page: AppTest) -> None:
     check(widget(page, "selectbox", ".kind").set_value("Saved table").run())
     assert overview(page)["Name"].tolist() == ["Not Oslo"]
     assert "1 of 3 exportable items shown." in text(page, "caption")
-    assert "not available in this build" in text(page, "markdown")  # PNG and PDF: later
 
 
 def test_downloads_are_built_on_click_complete_and_named(page: AppTest, downloads) -> None:
@@ -153,7 +153,6 @@ def test_saved_charts_download_a_png_drawn_on_the_server(page: AppTest, download
     image = downloads.fetch("Orders_by_city.png")
     assert image.startswith(b"\x89PNG")
     assert downloads.fetch("Orders_by_city_chart_data.csv")  # the data still downloads
-    assert "The PDF quality report" in text(page, "markdown")  # still planned
 
 
 def test_outdated_and_unavailable_images(page: AppTest, downloads, monkeypatch) -> None:
@@ -171,3 +170,36 @@ def test_outdated_and_unavailable_images(page: AppTest, downloads, monkeypatch) 
     check(page.run())
     (png,) = [b for b in page.get("download_button") if b.proto.id.endswith(".download.png")]
     assert png.disabled and f"PNG is not available: {reason}" in text(page, "caption")
+
+
+# --- The PDF quality report (Milestone 6.3) ------------------------------------------
+
+
+def test_the_quality_report_is_built_on_click(page: AppTest, downloads, report) -> None:
+    check(page.run())  # registered while ``downloads`` records
+    assert "not available in this build" not in text(page, "markdown")
+    sections = widget(page, "multiselect", ".report.sections")
+    assert len(sections.value) == 7  # all sections by default
+    assert "No quality checks have been run on Cleaned: the report says so." in text(
+        page, "caption"
+    )
+    pdf = downloads.fetch("orders_quality_report_v1.pdf")
+    assert report.pages(pdf) >= 1
+
+
+def test_the_report_needs_a_section(page: AppTest, downloads, report) -> None:
+    check(widget(page, "multiselect", ".report.sections").set_value([]).run())
+    (button,) = [b for b in page.get("download_button") if b.proto.id.endswith(".report.download")]
+    assert button.disabled
+    assert "The report cannot be made: Choose at least one section." in text(page, "caption")
+    check(widget(page, "multiselect", ".report.sections").set_value([ReportSection.NOTES]).run())
+    assert report.pages(downloads.fetch("orders_quality_report_v1.pdf")) >= 1
+
+
+def test_the_report_names_the_version_it_describes(page: AppTest, downloads) -> None:
+    store = Store(page.session_state)
+    cleaning_manager.apply_preview(
+        store, cleaning_manager.create_preview(store, RemoveDuplicateRows())
+    )
+    check(page.run())
+    assert "orders_quality_report_v2.pdf" in downloads.names()
