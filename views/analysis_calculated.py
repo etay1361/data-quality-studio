@@ -54,7 +54,6 @@ PREVIEW_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.pre
 PENDING_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.pending")
 MESSAGE_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.message")
 CLEAR_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.clear")
-EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.export")
 POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.first_row")
 SAVED_KEY: Final = session_manager.dataset_scoped_key("analysis.calculated.saved")
 CATEGORIES: Final = {
@@ -86,7 +85,7 @@ def _done(store, message: str) -> None:
     """Keep the message, forget previews and pending actions, and draw the page again
     so the source selector above lists the sources as they are now."""
     store[MESSAGE_KEY] = message
-    for stale in (PREVIEW_KEY, PENDING_KEY, EXPORT_KEY):
+    for stale in (PREVIEW_KEY, PENDING_KEY):
         store.pop(stale, None)
     st.rerun()
 
@@ -600,22 +599,13 @@ def _render_data(store, base: str, summary) -> None:
         save=lambda name: workspace_manager.save_enriched_table(store, name),
     )
 
-    def load():
-        enriched = workspace_manager.get_enriched(store)
-        if enriched is None:
-            return None
-        return f"{enriched.workspace_id}:{enriched.revision}", enriched.data
-
     analysis_outputs.render_export(
         store,
-        WorkArea.CALCULATED_COLUMNS,
         base,
-        f"{summary.workspace_id}:{summary.revision}",
+        "enriched",
         current=current,
-        export_key=EXPORT_KEY,
         file_name="Enriched data",
         sheet_name="Enriched data",
-        load=load,
     )
 
 

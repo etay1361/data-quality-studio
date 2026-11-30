@@ -12,8 +12,14 @@ from core.common.analysis_types import SourceRef, WorkArea
 from core.common.data_types import ImportOptions
 from core.common.filter_types import FilterOperator
 from core.ingestion.file_reader import SourceFile, read_dataset
-from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
-from views.analysis_filters import DRAFT_KEY, EXPORT_KEY
+from state import (
+    cleaning_manager,
+    dataset_manager,
+    export_manager,
+    session_manager,
+    workspace_manager,
+)
+from views.analysis_filters import DRAFT_KEY
 
 PAGE = "views/analysis_page.py"
 CSV = "order_id,city,amount\nO1,Paris,10\nO2,Rome,20\nO3,paris,30\nO1,Paris,10\nO4,Oslo,5\n"
@@ -106,6 +112,15 @@ def result_rows(app: AppTest) -> list:
 
 
 # --- Running -------------------------------------------------------------------------
+
+
+def download_button(app: AppTest, suffix: str):
+    return next(e for e in app.get("download_button") if e.proto.id.endswith(suffix))
+
+
+def file_named(downloads, extension: str) -> str:
+    (name,) = [n for n in downloads.names() if n.endswith(extension)]
+    return name
 
 
 def test_nothing_runs_until_asked_and_empty_settings_keep_every_row(page: AppTest) -> None:
@@ -288,25 +303,32 @@ def test_saving_a_result_as_a_named_table(page: AppTest) -> None:
     assert "already exists" in text(section(page), "error")
 
 
-def test_exports_are_prepared_for_the_exact_result(page: AppTest) -> None:
+def test_exports_are_built_on_click_from_the_exact_result(page: AppTest, downloads) -> None:
     click(page, ".filters.run")
-    result_id = workspace_manager.get_result(page.session_state, WorkArea.FILTERS).result_id
-    click(page, ".filters.prepare.csv")
-    prepared = page.session_state[EXPORT_KEY]
-    assert prepared["result_id"] == result_id and set(prepared["files"]) == {"csv"}
-    data = prepared["files"]["csv"].data
+    name = file_named(downloads, ".csv")
+    data = downloads.fetch(name)  # on another thread, as the server does
     assert data.decode("utf-8-sig").count("\r\n") == 6  # header and every row
-    assert "column types are not kept" in text(section(page), "caption")
-    click(page, ".filters.prepare.xlsx")
-    assert set(page.session_state[EXPORT_KEY]["files"]) == {"csv", "xlsx"}
+    assert "column types are not kept" in text(section(page), "caption")  # notes first
+    assert download_button(page, ".filters.download.csv").proto.ignore_rerun
+    assert downloads.fetch(file_named(downloads, ".xlsx"))[:2] == b"PK"
     add_condition(page, "city", FilterOperator.EQUALS, "Rome")
-    click(page, ".filters.run")  # a new result: the prepared files are gone
-    new_id = workspace_manager.get_result(page.session_state, WorkArea.FILTERS).result_id
-    assert new_id != result_id
-    assert page.session_state[EXPORT_KEY] == {"result_id": new_id, "files": {}}
+    click(page, ".filters.run")  # a new result: the next files are built from it
+    assert downloads.fetch(name).decode("utf-8-sig").count("\r\n") == 2  # header, Rome
+
+    def holds_bytes(value, depth=0) -> bool:
+        if isinstance(value, bytes | bytearray):
+            return True
+        if depth < 4 and isinstance(value, dict):
+            return any(holds_bytes(v, depth + 1) for v in value.values())
+        if depth < 4 and isinstance(value, list | tuple):
+            return any(holds_bytes(v, depth + 1) for v in value)
+        return False
+
+    state = page.session_state
+    assert not any(holds_bytes(state[key]) for key in list(state.keys()))  # nothing kept
 
 
-def test_an_empty_result_is_valid_saveable_and_exportable(page: AppTest) -> None:
+def test_an_empty_result_is_valid_saveable_and_exportable(page: AppTest, downloads) -> None:
     add_condition(page, "city", FilterOperator.EQUALS, "Nowhere")
     click(page, ".filters.run")
     assert "No rows match" in text(section(page), "info")
@@ -314,32 +336,50 @@ def test_an_empty_result_is_valid_saveable_and_exportable(page: AppTest) -> None
     check(widget(page, "text_input", ".filters.save_name").input("Empty").run())
     click(page, ".filters.save")
     assert "Saved “Empty”" in text(section(page), "success")
-    click(page, ".filters.prepare.xlsx")
-    file = page.session_state[EXPORT_KEY]["files"]["xlsx"]
-    assert file.file_name.endswith(".xlsx") and file.data
+    assert downloads.fetch("Filtered_Cleaned_v1.xlsx")[:2] == b"PK"
 
 
 def test_a_new_dataset_clears_the_draft(page: AppTest) -> None:
     add_condition(page, "city", FilterOperator.EQUALS, "Paris")
     click(page, ".filters.run")
-    click(page, ".filters.prepare.csv")
+    assert export_manager.CHECK_KEY in page.session_state  # export checks, cached
     parsed = read_dataset(SourceFile("other.csv", b"a\n1\n"), ImportOptions())
     dataset_manager.import_dataset(Store(page.session_state), parsed, confirm_replace=True)
     check(page.run())
     assert DRAFT_KEY not in page.session_state or page.session_state[DRAFT_KEY]["conditions"] == []
-    assert EXPORT_KEY not in page.session_state
+    assert export_manager.CHECK_KEY not in page.session_state
     assert "Nothing has been run yet" in text(section(page), "caption")
 
 
-def test_a_refused_export_is_explained_and_changes_nothing(page: AppTest, monkeypatch) -> None:
+def test_a_refused_export_is_explained_and_changes_nothing(
+    page: AppTest, monkeypatch, downloads
+) -> None:
     from core.exporting import tabular_export
 
+    monkeypatch.setattr(tabular_export, "MAX_XLSX_ROWS", 3)  # 5 rows + header: too many
     click(page, ".filters.run")
     result_id = workspace_manager.get_result(page.session_state, WorkArea.FILTERS).result_id
-    monkeypatch.setattr(tabular_export, "MAX_XLSX_ROWS", 3)  # 5 rows + header: too many
-    click(page, ".filters.prepare.xlsx")
-    assert "XLSX holds at most 2 rows plus the header row" in text(section(page), "error")
-    assert page.session_state[EXPORT_KEY]["files"] == {}
+    assert "XLSX is not available: XLSX holds at most 2 rows plus the header row" in text(
+        section(page), "caption"
+    )
+    assert download_button(page, ".filters.download.xlsx").disabled  # never offered
+    assert [n for n in downloads.names() if n.endswith(".xlsx")] == []
     assert workspace_manager.get_result(page.session_state, WorkArea.FILTERS).result_id == result_id
-    click(page, ".filters.prepare.csv")  # CSV is still available
-    assert set(page.session_state[EXPORT_KEY]["files"]) == {"csv"}
+    assert downloads.fetch(file_named(downloads, ".csv"))  # CSV is still available
+
+
+def test_an_outdated_result_is_exported_under_an_outdated_name(page: AppTest, downloads) -> None:
+    # Regression: the warning said the name shows it, but quick export names had no suffix.
+    from core.cleaning.duplicates import RemoveDuplicateRows
+
+    click(page, ".filters.run")
+    store = Store(page.session_state)
+    cleaning_manager.apply_preview(
+        store, cleaning_manager.create_preview(store, RemoveDuplicateRows())
+    )
+    check(page.run())
+    assert "its name says so" in text(section(page), "warning")
+    assert "Filtered_Cleaned_v1_Outdated.csv" in downloads.names()
+    assert (
+        downloads.fetch("Filtered_Cleaned_v1_Outdated.csv").decode("utf-8-sig").count("\r\n") == 6
+    )

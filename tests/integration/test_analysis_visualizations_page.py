@@ -12,7 +12,6 @@ from core.common.chart_types import ChartType
 from core.common.data_types import ImportOptions
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
-from views.analysis_visualizations import EXPORT_KEY
 
 PAGE = "views/analysis_page.py"
 ROWS = ["order_id,city,amount"] + [f"O{i},c{i % 30:02d},{i % 7}" for i in range(90)]
@@ -176,12 +175,10 @@ def test_saved_charts_are_drawn_from_their_snapshot(page: AppTest) -> None:
     assert len(charts(page)) == 2  # still drawn, as saved
 
 
-def test_chart_data_export_matches_the_chart(page: AppTest) -> None:
+def test_chart_data_export_matches_the_chart(page: AppTest, downloads) -> None:
     bar_by_city(page)
-    click(page, ".charts.prepare.csv")
-    prepared = page.session_state[EXPORT_KEY]
-    assert prepared["result_id"] == result(page).result_id
-    lines = prepared["files"]["csv"].data.decode("utf-8-sig").split("\r\n")
+    name = next(n for n in downloads.names() if n.startswith("Chart_data") and n.endswith(".csv"))
+    lines = downloads.fetch(name).decode("utf-8-sig").split("\r\n")
     assert lines[0] == "Category,Category kind,Row count"
     assert lines[21].startswith("Other (10 categories),other,")
 

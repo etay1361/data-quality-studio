@@ -43,14 +43,13 @@ from core.common.filter_types import (
     FilterOperator,
     SortKey,
 )
-from state import session_manager, workspace_manager
+from state import export_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components, explorer
 from views import analysis_outputs
 
 DRAFT_KEY: Final = session_manager.dataset_scoped_key("analysis.filters.draft")
 PENDING_REMOVE_KEY: Final = session_manager.dataset_scoped_key("analysis.filters.remove")
-EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.filters.export")
 POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.filters.first_row")
 SAVED_KEY: Final = session_manager.dataset_scoped_key("analysis.filters.saved")
 TEXT_KINDS: Final = (ColumnKind.TEXT, ColumnKind.MIXED, ColumnKind.OTHER)
@@ -401,7 +400,6 @@ def _cancel_remove(store) -> None:
 
 def _confirm_remove(store) -> None:
     store.pop(PENDING_REMOVE_KEY, None)
-    store.pop(EXPORT_KEY, None)
     workspace_manager.remove_applied_filters(store)
 
 
@@ -476,7 +474,6 @@ def _render_actions(store, selected: SourceRef, base: str, config: FilterConfig 
                 icon=":material/error:",
             )
         else:
-            store.pop(EXPORT_KEY, None)
             rows = result.details["result_rows"]
             st.success(
                 f"Filters applied: {rows:,} of {result.details['input_rows']:,} rows.",
@@ -525,11 +522,9 @@ def _render_result(store, selected: SourceRef, base: str, config: FilterConfig |
     )
     analysis_outputs.render_export(
         store,
-        WorkArea.FILTERS,
         base,
-        summary.result_id,
+        export_manager.result_key(WorkArea.FILTERS),
         current=current,
-        export_key=EXPORT_KEY,
         file_name=f"Filtered {input_label}",
         sheet_name="Filtered rows",
     )

@@ -14,7 +14,7 @@ from core.common.filter_types import FilterCondition, FilterConfig, FilterOperat
 from core.common.trend_types import Period
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
-from views.analysis_trends import DRAFT_KEY, EXPORT_KEY
+from views.analysis_trends import DRAFT_KEY
 
 PAGE = "views/analysis_page.py"
 CSV = (
@@ -113,6 +113,15 @@ def metrics(app: AppTest) -> dict[str, str]:
     return {m.label: m.value for m in section(app).metric}
 
 
+def download_button(app: AppTest, suffix: str):
+    return next(e for e in app.get("download_button") if e.proto.id.endswith(suffix))
+
+
+def file_named(downloads, extension: str) -> str:
+    (name,) = [n for n in downloads.names() if n.endswith(extension)]
+    return name
+
+
 def test_nothing_runs_until_asked_and_periods_are_explicit(page: AppTest) -> None:
     assert "Nothing has been run yet" in text(section(page), "caption")
     assert "ISO weeks (Monday to Sunday)" in text(section(page), "caption")  # disclosed
@@ -203,17 +212,15 @@ def test_draft_changes_do_not_touch_the_result_and_reset_restores(page: AppTest)
     assert "settings changed" not in text(section(page), "info")
 
 
-def test_saving_and_exporting_the_trend(page: AppTest) -> None:
+def test_saving_and_exporting_the_trend(page: AppTest, downloads) -> None:
     click(page, ".trends.run")
     result_id = workspace_manager.get_result(page.session_state, WorkArea.TRENDS).result_id
     check(widget(page, "text_input", ".trends.save_name").input("Monthly orders").run())
     click(page, ".trends.save")
     assert "Saved “Monthly orders”" in text(section(page), "success")
     assert "Saved table: Monthly orders" in widget(page, "selectbox", ".source").options
-    click(page, ".trends.prepare.csv")
-    prepared = page.session_state[EXPORT_KEY]
-    assert prepared["result_id"] == result_id
-    lines = prepared["files"]["csv"].data.decode("utf-8-sig").split("\r\n")
+    assert workspace_manager.get_result(page.session_state, WorkArea.TRENDS).result_id == result_id
+    lines = downloads.fetch("Trend_of_Cleaned_v2.csv").decode("utf-8-sig").split("\r\n")
     assert lines[:2] == ["Period,Period start,Status,Row count", "2024-01,2024-01-01,Partial,2"]
 
 

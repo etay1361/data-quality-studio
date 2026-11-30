@@ -46,14 +46,12 @@ from core.common.chart_types import (
 from core.common.data_types import ColumnKind
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.trend_types import COUNTS, Period
-from state import session_manager, workspace_manager
+from state import export_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components, explorer
 from ui import visualizations as charts_ui
 from views import analysis_outputs
 
-EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.charts.export")
-SAVED_EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.charts.saved_export")
 POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.charts.first_row")
 SAVED_POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.charts.saved_row")
 SAVED_KEY: Final = session_manager.dataset_scoped_key("analysis.charts.saved")
@@ -414,7 +412,6 @@ def _generate(store, selected: SourceRef, config: ChartConfig) -> None:
             icon=":material/error:",
         )
     else:
-        store.pop(EXPORT_KEY, None)
         st.success(f"Generated the {result.label.lower()}.", icon=":material/check_circle:")
 
 
@@ -507,11 +504,9 @@ def _render_result(store, selected: SourceRef, base: str, config: ChartConfig | 
     )
     analysis_outputs.render_export(
         store,
-        WorkArea.VISUALIZATIONS,
         base,
-        summary.result_id,
+        export_manager.result_key(WorkArea.VISUALIZATIONS),
         current=current,
-        export_key=EXPORT_KEY,
         file_name=f"Chart data - {applied.display_title}",
         sheet_name="Chart data",
     )
@@ -719,12 +714,9 @@ def _render_saved(store, base: str) -> None:
     draw(config, artifact.data, details, key=f"{base}.saved_figure.{chosen}")
     analysis_outputs.render_export(
         store,
-        WorkArea.VISUALIZATIONS,
         f"{base}.saved",
-        chosen,
+        f"artifact:{chosen}",
         current=status.is_current,
-        export_key=SAVED_EXPORT_KEY,
         file_name=f"Chart data - {artifact.name}",
         sheet_name="Chart data",
-        load=lambda: (chosen, workspace_manager.get_artifact(store, chosen).data),
     )

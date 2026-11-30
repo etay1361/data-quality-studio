@@ -31,7 +31,6 @@ from views import analysis_outputs, analysis_visualizations
 
 PENDING_KEY: Final = session_manager.dataset_scoped_key("analysis.artifacts.pending")
 MESSAGE_KEY: Final = session_manager.dataset_scoped_key("analysis.artifacts.message")
-EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.artifacts.export")
 POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.artifacts.first_row")
 ALL: Final = "All"
 KINDS: Final = {ALL: None, "Tables": ArtifactKind.TABLE, "Charts": ArtifactKind.CHART}
@@ -213,7 +212,6 @@ def _confirm_delete(store, base: str, summary, selected: SourceRef) -> None:
                 logger.exception("Deleting saved result %s failed", summary.artifact_id)
                 st.error("The saved result was not deleted: an unexpected error occurred.")
             else:
-                store.pop(EXPORT_KEY, None)
                 _done(store, f"Deleted “{name}”.")
         no.button("Cancel", key=f"{base}.delete_no", on_click=_cancel, args=(store,))
 
@@ -255,12 +253,9 @@ def _render_content(store, base: str, summary, status) -> None:
     )
     analysis_outputs.render_export(
         store,
-        summary.area,
         base,
-        artifact_id,
+        f"artifact:{artifact_id}",
         current=status.is_current,
-        export_key=EXPORT_KEY,
         file_name=summary.name,
         sheet_name="Chart data" if summary.kind is ArtifactKind.CHART else "Saved table",
-        load=lambda: (artifact_id, workspace_manager.get_artifact(store, artifact_id).data),
     )

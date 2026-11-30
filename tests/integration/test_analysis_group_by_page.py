@@ -12,7 +12,7 @@ from core.common.data_types import ImportOptions
 from core.common.filter_types import FilterCondition, FilterConfig, FilterOperator
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import dataset_manager, session_manager, workspace_manager
-from views.analysis_group_by import DRAFT_KEY, EXPORT_KEY
+from views.analysis_group_by import DRAFT_KEY
 
 PAGE = "views/analysis_page.py"
 CSV = "order_id,city,amount\nO1,Paris,10\nO2,Rome,20\nO3,Paris,30\nO4,,5\nO5,Rome,\n"
@@ -105,6 +105,15 @@ def metrics(app: AppTest) -> dict[str, str]:
     return {m.label: m.value for m in section(app).metric}
 
 
+def download_button(app: AppTest, suffix: str):
+    return next(e for e in app.get("download_button") if e.proto.id.endswith(suffix))
+
+
+def file_named(downloads, extension: str) -> str:
+    (name,) = [n for n in downloads.names() if n.endswith(extension)]
+    return name
+
+
 def test_nothing_runs_until_asked_and_the_groups_are_shown(page: AppTest) -> None:
     assert "Nothing has been run yet" in text(section(page), "caption")
     assert widget(page, "button", ".group_by.run").disabled  # no grouping column yet
@@ -185,7 +194,7 @@ def test_draft_changes_do_not_touch_the_result_and_reset_restores(page: AppTest)
     assert "settings changed" not in text(section(page), "info")
 
 
-def test_saving_and_exporting_the_result(page: AppTest) -> None:
+def test_saving_and_exporting_the_result(page: AppTest, downloads) -> None:
     group_by_city(page)
     click(page, ".group_by.run")
     result_id = workspace_manager.get_result(page.session_state, WorkArea.GROUP_BY).result_id
@@ -194,10 +203,9 @@ def test_saving_and_exporting_the_result(page: AppTest) -> None:
     assert "Saved “Orders by city”" in text(section(page), "success")
     assert "Saved table: Orders by city" in widget(page, "selectbox", ".source").options  # at once
     assert widget(page, "selectbox", ".source").value == SourceRef.cleaned()
-    click(page, ".group_by.prepare.csv")
-    prepared = page.session_state[EXPORT_KEY]
-    assert prepared["result_id"] == result_id
-    lines = prepared["files"]["csv"].data.decode("utf-8-sig").split("\r\n")
+    current = workspace_manager.get_result(page.session_state, WorkArea.GROUP_BY)
+    assert current.result_id == result_id
+    lines = downloads.fetch("Grouped_Cleaned_v1.csv").decode("utf-8-sig").split("\r\n")
     assert lines[:2] == ["city,Row count", "Paris,2"] and len(lines) == 5  # every group
 
 

@@ -1,7 +1,10 @@
 """Tabular export to CSV and XLSX (PRODUCT_SPEC.md, section 10; ARCHITECTURE.md, 8.6).
 
-Pure functions that write a whole table in memory: the Analysis page's quick export
-uses them now, and the Export Center will later. The data is only read. Every column is
+Pure functions that write a whole table in memory, used by the Analysis page's quick
+export and the Export page. The data is only read, so they may run outside the page's
+script thread (deferred downloads). ``preflight`` says, without writing the file, whether
+an export is possible and which notes it will carry: it counts with the same functions
+the writers use, so a file's notes always match its preflight. Every column is
 written, in order, with its name; row labels (the DataFrame index) are not written.
 
 CSV (approved):
@@ -24,7 +27,9 @@ XLSX (approved):
   stays exactly as it is (leading zeros included). Column names are text too.
 - Excel limits are checked first and the export is refused, never truncated: 1,048,576
   rows including the header row, 16,384 columns, 32,767 characters per cell, and no
-  control characters that XLSX cannot store.
+  control characters that XLSX cannot store. XLSX is also refused above 2,000,000 cells
+  (rows × columns; provisional, to be benchmarked in Phase 6.6), because writing it holds
+  the whole workbook in memory; CSV has no such limit.
 - Excel keeps about 15 significant digits: whole numbers with more than 15 digits (for
   example long identifiers stored as numbers) are written as text so no digit is lost,
   and so are exact decimals (``Decimal`` values) with more than 15 significant digits or
@@ -56,6 +61,7 @@ XLSX_MIME: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.
 MAX_XLSX_ROWS: Final = 1_048_576  # including the header row
 MAX_XLSX_COLUMNS: Final = 16_384
 MAX_CELL_CHARS: Final = 32_767
+MAX_XLSX_CELLS: Final = 2_000_000  # provisional (D2); re-evaluated in Phase 6.6
 EXCEL_DIGITS: Final = 15
 EXCEL_MIN_EXPONENT: Final = -307  # Excel numbers lie between about 1E-307 and 9.99E+307
 EXCEL_MAX_EXPONENT: Final = 307
@@ -109,21 +115,38 @@ def file_stem(name: str) -> str:
 # --- CSV -----------------------------------------------------------------------------
 
 
+def _risky_cells(column: pd.Series) -> np.ndarray | None:
+    """Which cells of a column a spreadsheet could run as a formula (None: none can)."""
+    if not _may_hold_text(column.dtype):
+        return None
+    values = column.to_numpy(dtype=object)
+    return np.fromiter(
+        (isinstance(v, str) and needs_formula_escape(v) for v in values),
+        dtype=bool,
+        count=len(values),
+    )
+
+
+def _csv_notes(escaped_cells: int, escaped_headers: int) -> tuple[str, ...]:
+    notes = ["CSV stores text only: column types are not kept."]
+    if escaped_cells or escaped_headers:
+        notes.append(
+            f"{escaped_cells:,} text {_plural(escaped_cells, 'cell')} and {escaped_headers:,} "
+            f"column {_plural(escaped_headers, 'name')} that a spreadsheet could run as a "
+            "formula (starting with =, +, -, or @, or a tab or line break) were written "
+            "with a leading apostrophe (')."
+        )
+    return tuple(notes)
+
+
 def csv_export(data: pd.DataFrame, name: str) -> ExportFile:
     """The whole table as CSV (UTF-8 with a byte-order mark; see the module docs)."""
     frame = data.copy(deep=False)  # only escaped columns are replaced below
     escaped_cells = 0
     for position in range(frame.shape[1]):
-        column = frame.iloc[:, position]
-        if not _may_hold_text(column.dtype):
-            continue
-        values = column.to_numpy(dtype=object)
-        risky = np.fromiter(
-            (isinstance(v, str) and needs_formula_escape(v) for v in values),
-            dtype=bool,
-            count=len(values),
-        )
-        if risky.any():
+        risky = _risky_cells(frame.iloc[:, position])
+        if risky is not None and risky.any():
+            values = frame.iloc[:, position].to_numpy(dtype=object)
             escaped_cells += int(risky.sum())
             fixed = np.array(
                 [f"'{v}" if r else v for v, r in zip(values, risky, strict=True)], dtype=object
@@ -134,19 +157,12 @@ def csv_export(data: pd.DataFrame, name: str) -> ExportFile:
     frame.columns = [f"'{h}" if needs_formula_escape(h) else h for h in headers]
     buffer = io.StringIO()
     frame.to_csv(buffer, index=False, lineterminator="\r\n")
-    notes = ["CSV stores text only: column types are not kept."]
-    if escaped_cells or escaped_headers:
-        notes.append(
-            f"{escaped_cells:,} text {_plural(escaped_cells, 'cell')} and {escaped_headers:,} "
-            f"column {_plural(escaped_headers, 'name')} that a spreadsheet could run as a "
-            "formula (starting with =, +, -, or @, or a tab or line break) were written "
-            "with a leading apostrophe (')."
-        )
+    notes = _csv_notes(escaped_cells, escaped_headers)
     return ExportFile(
         data=("﻿" + buffer.getvalue()).encode("utf-8"),
         file_name=f"{file_stem(name)}.csv",
         mime=CSV_MIME,
-        notes=tuple(notes),
+        notes=notes,
     )
 
 
@@ -165,6 +181,13 @@ def xlsx_problems(data: pd.DataFrame) -> tuple[str, ...]:
         problems.append(
             f"XLSX holds at most {MAX_XLSX_COLUMNS:,} columns; this table has "
             f"{data.shape[1]:,}. Use CSV."
+        )
+    cells = len(data) * data.shape[1]
+    if cells > MAX_XLSX_CELLS:
+        problems.append(
+            f"XLSX export is limited to {MAX_XLSX_CELLS:,} cells (rows × columns), because "
+            f"the whole workbook is built in memory; this table has {cells:,}. Use CSV, or "
+            "export fewer rows or columns."
         )
     texts = [str(label) for label in data.columns]
     for position in range(data.shape[1]):
@@ -194,13 +217,25 @@ def xlsx_export(data: pd.DataFrame, name: str, sheet_name: str | None = None) ->
         raise ExportError(" ".join(problems))
     workbook = openpyxl.Workbook(write_only=True)
     sheet = workbook.create_sheet(title=_sheet_title(sheet_name or name))
-    counts = {"long_integers": 0, "long_decimals": 0, "zoned_dates": 0, "infinite": 0, "other": 0}
+    counts = dict.fromkeys(_XLSX_NOTE_KEYS, 0)
     sheet.append([_text_cell(sheet, str(label)) for label in data.columns])
     columns = [data.iloc[:, i].to_numpy(dtype=object) for i in range(data.shape[1])]
     for row in range(len(data)):
         sheet.append([_cell(sheet, column[row], counts) for column in columns])
     buffer = io.BytesIO()
     workbook.save(buffer)
+    return ExportFile(
+        data=buffer.getvalue(),
+        file_name=f"{file_stem(name)}.xlsx",
+        mime=XLSX_MIME,
+        notes=_xlsx_notes(counts),
+    )
+
+
+_XLSX_NOTE_KEYS: Final = ("long_integers", "long_decimals", "zoned_dates", "infinite", "other")
+
+
+def _xlsx_notes(counts: dict[str, int]) -> tuple[str, ...]:
     notes = []
     if counts["long_integers"]:
         notes.append(
@@ -227,53 +262,126 @@ def xlsx_export(data: pd.DataFrame, name: str, sheet_name: str | None = None) ->
     notes.append(
         f"Other decimals are numbers; Excel shows at most {EXCEL_DIGITS} significant digits."
     )
-    return ExportFile(
-        data=buffer.getvalue(),
-        file_name=f"{file_stem(name)}.xlsx",
-        mime=XLSX_MIME,
-        notes=tuple(notes),
-    )
+    return tuple(notes)
 
 
-def _cell(sheet, value: object, counts: dict[str, int]) -> object:
+def _xlsx_value(value: object) -> tuple[object, bool, str | None]:
+    """How XLSX stores a value: the value written, whether it is written as literal
+    text, and the note it counts toward (None for none). The writer and the preflight
+    both use this, so their counts always agree."""
     if value is None or value is pd.NaT or value is pd.NA:
-        return None
+        return None, False, None
     if isinstance(value, float | np.floating) and math.isnan(value):
-        return None
+        return None, False, None
     if isinstance(value, str):
-        return _text_cell(sheet, value)
+        return value, True, None
     if isinstance(value, bool | np.bool_):
-        return bool(value)
+        return bool(value), False, None
     if isinstance(value, int | np.integer):
         number = int(value)
         if abs(number) >= 10**EXCEL_DIGITS:
-            counts["long_integers"] += 1
-            return _text_cell(sheet, str(number))
-        return number
+            return str(number), True, "long_integers"
+        return number, False, None
     if isinstance(value, float | np.floating):
         if math.isinf(value):
-            counts["infinite"] += 1
-            return _text_cell(sheet, str(float(value)))
-        return float(value)
+            return str(float(value)), True, "infinite"
+        return float(value), False, None
     if isinstance(value, Decimal):
         if not value.is_finite():
-            counts["infinite"] += 1
-            return _text_cell(sheet, str(value))
+            return str(value), True, "infinite"
         if not _fits_excel_number(value):
-            counts["long_decimals"] += 1
-            return _text_cell(sheet, str(value))
-        return float(value)
+            return str(value), True, "long_decimals"
+        return float(value), False, None
     if isinstance(value, pd.Timestamp | dt.datetime):
         if value.tzinfo is not None:
-            counts["zoned_dates"] += 1
-            return _text_cell(sheet, value.isoformat())
-        return pd.Timestamp(value).to_pydatetime()
+            return value.isoformat(), True, "zoned_dates"
+        return pd.Timestamp(value).to_pydatetime(), False, None
     if isinstance(value, dt.date):
-        return value
+        return value, False, None
     if isinstance(value, pd.Timedelta | dt.timedelta):
-        return pd.Timedelta(value).to_pytimedelta()
-    counts["other"] += 1
-    return _text_cell(sheet, str(value))
+        return pd.Timedelta(value).to_pytimedelta(), False, None
+    return str(value), True, "other"
+
+
+def _cell(sheet, value: object, counts: dict[str, int]) -> object:
+    written, as_text, note = _xlsx_value(value)
+    if note is not None:
+        counts[note] += 1
+    return _text_cell(sheet, written) if as_text else written
+
+
+# --- Preflight -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ExportPreflight:
+    """What an export would be, found without writing it: its file name and media
+    type, why it cannot be made (empty when it can), and the notes it will carry."""
+
+    file_name: str
+    mime: str
+    problems: tuple[str, ...]
+    notes: tuple[str, ...]
+
+
+def preflight(data: pd.DataFrame, name: str, fmt: str) -> ExportPreflight:
+    """Check an export without building it (``fmt`` is "csv" or "xlsx")."""
+    if fmt == "csv":
+        escaped_cells = 0
+        for position in range(data.shape[1]):
+            risky = _risky_cells(data.iloc[:, position])
+            if risky is not None:
+                escaped_cells += int(risky.sum())
+        escaped_headers = sum(needs_formula_escape(str(label)) for label in data.columns)
+        return ExportPreflight(
+            f"{file_stem(name)}.csv", CSV_MIME, (), _csv_notes(escaped_cells, escaped_headers)
+        )
+    if fmt != "xlsx":
+        raise ValueError(f"unknown export format: {fmt!r}")
+    problems = xlsx_problems(data)
+    if problems:
+        return ExportPreflight(f"{file_stem(name)}.xlsx", XLSX_MIME, problems, ())
+    counts = dict.fromkeys(_XLSX_NOTE_KEYS, 0)
+    for position in range(data.shape[1]):
+        _count_xlsx_notes(data.iloc[:, position], counts)
+    return ExportPreflight(f"{file_stem(name)}.xlsx", XLSX_MIME, (), _xlsx_notes(counts))
+
+
+def _count_xlsx_notes(column: pd.Series, counts: dict[str, int]) -> None:
+    """Add one column's notes, exactly as ``_xlsx_value`` counts them: typed columns at
+    once (whole numbers, floats, true/false, dates, and text), others value by value."""
+    dtype = column.dtype
+    present = column.dropna()
+    if pd.api.types.is_bool_dtype(dtype) or isinstance(dtype, pd.StringDtype):
+        return
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        return
+    if pd.api.types.is_datetime64_any_dtype(dtype):
+        if isinstance(dtype, pd.DatetimeTZDtype):
+            counts["zoned_dates"] += len(present)
+        return
+    if pd.api.types.is_integer_dtype(dtype):
+        values = present.to_numpy()
+        counts["long_integers"] += int(
+            ((values >= 10**EXCEL_DIGITS) | (values <= -(10**EXCEL_DIGITS))).sum()
+        )
+        return
+    if pd.api.types.is_float_dtype(dtype):
+        counts["infinite"] += int(np.isinf(present.to_numpy(dtype=np.float64)).sum())
+        return
+    for value in column.to_numpy(dtype=object):
+        note = _xlsx_value(value)[2]
+        if note is not None:
+            counts[note] += 1
+
+
+def build(data: pd.DataFrame, name: str, fmt: str, sheet_name: str | None = None) -> bytes:
+    """The file's bytes (``fmt`` is "csv" or "xlsx"); for deferred downloads."""
+    if fmt == "csv":
+        return csv_export(data, name).data
+    if fmt == "xlsx":
+        return xlsx_export(data, name, sheet_name=sheet_name).data
+    raise ValueError(f"unknown export format: {fmt!r}")
 
 
 def _fits_excel_number(value: Decimal) -> bool:

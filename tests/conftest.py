@@ -52,3 +52,52 @@ def make_xlsx() -> XlsxBuilder:
         return buffer.getvalue()
 
     return build
+
+
+class Downloads:
+    """The deferred downloads the pages registered, by file name (latest first wins).
+
+    ``fetch`` runs one exactly as Streamlit's server does when the button is clicked: on
+    another thread, outside the script run.
+    """
+
+    def __init__(self) -> None:
+        self.registered: dict[str, Callable[[], bytes]] = {}
+
+    def names(self) -> list[str]:
+        return list(self.registered)
+
+    def fetch(self, file_name: str) -> bytes:
+        import threading
+
+        result: dict[str, object] = {}
+
+        def run() -> None:
+            try:
+                result["data"] = self.registered[file_name]()
+            except Exception as error:  # reported to the test below
+                result["error"] = error
+
+        worker = threading.Thread(target=run, name="deferred-download")
+        worker.start()
+        worker.join()
+        if "error" in result:
+            raise result["error"]
+        return result["data"]
+
+
+@pytest.fixture
+def downloads(monkeypatch: pytest.MonkeyPatch) -> Downloads:
+    """Record every deferred download callable a page registers (Milestone 6.1)."""
+    from streamlit.runtime.media_file_manager import MediaFileManager
+
+    recorder = Downloads()
+    original = MediaFileManager.add_deferred
+
+    def add_deferred(self, data_callable, mimetype, coordinates, file_name=None, **kwargs):
+        if file_name is not None:
+            recorder.registered[file_name] = data_callable
+        return original(self, data_callable, mimetype, coordinates, file_name=file_name, **kwargs)
+
+    monkeypatch.setattr(MediaFileManager, "add_deferred", add_deferred)
+    return recorder

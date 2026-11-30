@@ -13,7 +13,6 @@ from core.common.data_types import ImportOptions
 from core.common.filter_types import FilterConfig
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import dataset_manager, session_manager, workspace_manager
-from views.analysis_artifacts import EXPORT_KEY
 
 PAGE = "views/analysis_page.py"
 CSV = "order_id,city,amount\nO1,Paris,10\nO2,Rome,20\nO3,Paris,30\n"
@@ -162,13 +161,10 @@ def test_deletion_is_confirmed_names_dependents_and_keeps_them(page: AppTest) ->
     assert "Saved table “Orders” (deleted)" in text(page, "markdown")
 
 
-def test_charts_are_drawn_again_and_tables_export_their_snapshot(page: AppTest) -> None:
+def test_charts_are_drawn_again_and_tables_export_their_snapshot(page: AppTest, downloads) -> None:
     choose(page, "Orders chart")
     assert "Drawn from its saved chart data and settings" in text(page, "caption")
     assert len(page.get("plotly_chart")) >= 1
     choose(page, "Orders")
-    click(page, ".artifacts.prepare.csv")
-    prepared = page.session_state[EXPORT_KEY]
-    assert prepared["result_id"] == _id(page, "Orders")
-    lines = prepared["files"]["csv"].data.decode("utf-8-sig").split("\r\n")
+    lines = downloads.fetch("Orders.csv").decode("utf-8-sig").split("\r\n")
     assert lines[:2] == ["order_id,city,amount", "O1,Paris,10"]

@@ -2,18 +2,13 @@
 
 from collections.abc import Callable
 
-import pytest
 from streamlit.testing.v1 import AppTest
 
 from state import session_manager
 
-# Pages that are still placeholders: (page script, title, planned phase) per
-# DEVELOPMENT_PLAN.md. Import (Phase 2), Profiling, Quality (Phase 3), and Cleaning
-# (Phase 4) are implemented; see test_import_page.py, test_profiling_page.py,
-# test_quality_page.py, and test_cleaning_page.py.
-PLACEHOLDER_PAGES = [
-    ("views/export_page.py", "Export", 6),
-]
+# Every page is implemented (Import in Phase 2, Profiling and Quality in Phase 3,
+# Cleaning in Phase 4, Analysis in Phase 5, Export from Phase 6); parts still planned
+# say so where they appear.
 
 
 def main_markdown(app: AppTest) -> str:
@@ -68,36 +63,14 @@ def test_session_is_initialized_on_first_run(make_app: Callable[[], AppTest]) ->
     assert app.session_state[session_manager.ACTIVE_DATASET_KEY] is None
 
 
-@pytest.mark.parametrize(("script", "title", "phase"), PLACEHOLDER_PAGES)
-def test_placeholder_pages_load_with_honest_status(
-    make_app: Callable[[], AppTest], script: str, title: str, phase: int
+def test_the_export_page_needs_a_dataset_and_fabricates_nothing(
+    make_app: Callable[[], AppTest],
 ) -> None:
-    app = open_page(make_app(), script)
-    assert [element.value for element in app.title] == [title]
-    content = main_markdown(app)
-    assert f"Planned · Phase {phase}" in content
-    assert "not available in this build" in content
-    assert [element.value for element in app.subheader] == ["Planned capabilities"]
-
-
-@pytest.mark.parametrize(("script", "title", "phase"), PLACEHOLDER_PAGES)
-def test_placeholder_pages_show_no_fabricated_results(
-    make_app: Callable[[], AppTest], script: str, title: str, phase: int
-) -> None:
-    app = open_page(make_app(), script)
-    assert len(app.metric) == 0
-    assert len(app.dataframe) == 0
-    assert len(app.success) == 0
-
-
-@pytest.mark.parametrize(("script", "title", "phase"), PLACEHOLDER_PAGES)
-def test_dataset_pages_explain_missing_dataset(
-    make_app: Callable[[], AppTest], script: str, title: str, phase: int
-) -> None:
-    app = open_page(make_app(), script)
-    content = main_markdown(app)
-    assert f"{title} works on an imported dataset" in content
-    assert "load the sample dataset" in content
+    app = open_page(make_app(), "views/export_page.py")
+    assert [element.value for element in app.title] == ["Export"]
+    assert "Export works on an imported dataset" in main_markdown(app)
+    assert "load the sample dataset" in main_markdown(app)
+    assert len(app.metric) == 0 and len(app.get("download_button")) == 0
 
 
 def test_import_page_does_not_require_a_dataset(make_app: Callable[[], AppTest]) -> None:

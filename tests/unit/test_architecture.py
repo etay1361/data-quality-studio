@@ -34,6 +34,7 @@ PLACEHOLDER_PAGES = {name for name, _, _ in EXPECTED_PAGES} - {
     "quality_page",
     "cleaning_page",
     "analysis_page",
+    "export_page",
 }
 
 MATERIAL_ICON = re.compile(r"^:material/[a-z_]+:$")

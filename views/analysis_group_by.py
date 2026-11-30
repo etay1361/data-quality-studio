@@ -26,13 +26,12 @@ from core.common.aggregation_types import GroupConfig
 from core.common.analysis_types import InputChoice, SourceRef, WorkArea
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.filter_types import ColumnInfo
-from state import session_manager, workspace_manager
+from state import export_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components, explorer
 from views import analysis_measures, analysis_outputs
 
 DRAFT_KEY: Final = session_manager.dataset_scoped_key("analysis.group_by.draft")
-EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.group_by.export")
 POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.group_by.first_row")
 SAVED_KEY: Final = session_manager.dataset_scoped_key("analysis.group_by.saved")
 INPUT_LABELS: Final = {
@@ -169,7 +168,6 @@ def _render_actions(store, selected: SourceRef, base: str, config: GroupConfig |
             icon=":material/error:",
         )
     else:
-        store.pop(EXPORT_KEY, None)
         st.success(
             f"Grouped {_count(result.details['input_rows'], 'row')} into "
             f"{_count(result.details['groups'], 'group')}.",
@@ -223,11 +221,9 @@ def _render_result(store, selected: SourceRef, base: str, config: GroupConfig | 
     )
     analysis_outputs.render_export(
         store,
-        WorkArea.GROUP_BY,
         base,
-        summary.result_id,
+        export_manager.result_key(WorkArea.GROUP_BY),
         current=current,
-        export_key=EXPORT_KEY,
         file_name=f"Grouped {input_label}",
         sheet_name="Grouped rows",
     )

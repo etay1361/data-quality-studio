@@ -679,6 +679,8 @@ Historical charts must remain viewable even when upstream data changes.
 - Chart underlying data is exportable as CSV/XLSX.
 - Exports contain the full selected data, not the displayed preview.
 - Exports of Outdated artifacts carry a visible warning.
+- Deferred downloads (Milestone 6.1): `state/export_manager.py` lists the exportable items (no data copied), checks an export before it is offered (`check`: `tabular_export.preflight`, cached per identity and format under a dataset-scoped key), and returns the download button's callable (`downloader`). The callable holds only the stored immutable snapshot (`dataset_manager.get_dataset` frames, `workspace_manager.stored_data`), the file name, and the format, and calls `tabular_export.build`; it never reads or changes session state, so it is safe on Streamlit's server thread, and repeated or concurrent clicks build identical files. `tabular_export.preflight` counts with the same classifier the writers use (`_xlsx_value`; typed columns counted at once), so a file's notes always match the notes shown before it.
+- Memory (deferred downloads): no export bytes are kept in session state. Streamlit keeps each button's callable, and through it a reference to an already retained immutable snapshot, while the page shows that button, and drops it at the next run's cleanup; a snapshot deleted in the meantime stays alive until then. A click builds the file in memory (transient: the output, plus the writer's working memory, about the workbook's size for XLSX) and Streamlit's media storage keeps the bytes until its cleanup on a later run; identical files are stored once. Buttons use `on_click="ignore"`, so a click does not rerun the page and cannot race that cleanup.
 
 ## 9. Dependency and Freshness Tracking
 

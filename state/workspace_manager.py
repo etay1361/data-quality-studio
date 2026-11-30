@@ -1338,6 +1338,13 @@ def _source_token(store: Mapping[str, Any], ref: SourceRef) -> tuple:
     raise AnalysisSourceError("This source no longer exists.")
 
 
+def stored_data(store: Mapping[str, Any], ref: SourceRef) -> pd.DataFrame:
+    """The stored snapshot of a source, result, or saved artifact, for state managers
+    only (the export manager's deferred downloads): read it, never change it or hand it
+    to pages. Snapshots are immutable, so it is the data as it is now and stays so."""
+    return _stored_frame(store, ref)
+
+
 def _stored_frame(store: Mapping[str, Any], ref: SourceRef) -> pd.DataFrame:
     """The stored data of a source, for reading inside this module only (never returned)."""
     workspace = _workspace(store)

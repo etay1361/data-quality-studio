@@ -12,7 +12,7 @@ from core.common.calculation_types import Calculation, Operand, Operation
 from core.common.data_types import ImportOptions
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
-from views.analysis_calculated import EXPORT_KEY, PREVIEW_KEY
+from views.analysis_calculated import PREVIEW_KEY
 
 PAGE = "views/analysis_page.py"
 CSV = "id,city,amount,qty\nA,Paris,10,2\nB,Rome,20,3\nA,Paris,10,2\nC,Oslo,5,0\n"
@@ -230,7 +230,7 @@ def test_an_unexpected_failure_is_logged_and_changes_nothing(page, monkeypatch, 
     assert revision(page) == 1
 
 
-def test_saving_and_exporting_the_enriched_data(page) -> None:
+def test_saving_and_exporting_the_enriched_data(page, downloads) -> None:
     create(page)
     workspace_manager.add_calculated_column(store_of(page), "Total", TOTAL)
     check(page.run())
@@ -238,9 +238,5 @@ def test_saving_and_exporting_the_enriched_data(page) -> None:
     click(page, "calculated.save")
     assert "Saved “Orders enriched”" in text(section(page), "success")
     assert "Saved table: Orders enriched" in widget(page, "selectbox", ".source").options
-    click(page, "calculated.prepare.csv")
-    prepared = page.session_state[EXPORT_KEY]
-    summary = workspace_manager.get_enriched_summary(page.session_state)
-    assert prepared["result_id"] == f"{summary.workspace_id}:{summary.revision}"
-    lines = prepared["files"]["csv"].data.decode("utf-8-sig").split("\r\n")
+    lines = downloads.fetch("Enriched_data.csv").decode("utf-8-sig").split("\r\n")
     assert lines[:2] == ["id,city,amount,qty,Total", "A,Paris,10,2,20"]

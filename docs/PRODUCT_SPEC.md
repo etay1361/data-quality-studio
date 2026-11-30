@@ -829,6 +829,14 @@ The user must be informed when an export contains an Outdated artifact.
 
 The MVP does not require export history.
 
+### Tabular export as implemented (Phase 6, Milestone 6.1)
+
+- The Export page lists every managed dataset and saved artifact that holds a table, with its type, what it is or was computed from, its size, its freshness, and when it was saved: Original and Cleaned (with their versions), the Enriched workspace (with its revision), saved tables (saved filtered data included), and the chart data of saved charts. Temporary analysis results are not listed; they are exported with Quick export on the Analysis page, or saved first. Items can be searched by name and filtered by type and freshness; the chosen one shows its freshness with every reason and offers a CSV and an XLSX download.
+- Files contain the whole dataset or saved result, every row and column, never a preview, with the existing CSV and XLSX rules (formula protection, exact numbers, Excel limits refused and never truncated, notes on what was written as text). XLSX is also refused above 2,000,000 cells (rows × columns; provisional, to be benchmarked in 6.6), because the workbook is built in memory; CSV has no such limit.
+- Files are built when a download button is clicked (deferred downloads, on Streamlit's server thread), from the exact snapshot the page showed: the file always matches the version, revision, or saved result named with it, even if the data changes before the click, and the button then offers the new data on the next page run. Before the click, the page shows the notes the file will carry and, when an export would be refused, the reason, and that button is disabled; an export that would be refused is never offered and nothing falls back to another file. An unexpected failure while building is logged, and the browser reports that the file could not be generated. Clicking a download does not rerun the page.
+- Outdated items are exported as they are, with a warning that names every reason, and their file names end with "(Outdated)" (on the Export page and in Quick export). Files contain data only: no provenance rows or sheets.
+- Quick export on the Analysis page (every work area, the Enriched data, and saved results) works the same way: no "Prepare" step; download buttons with their notes, refusals, and Outdated names.
+
 ## 11. Session and State Management
 
 - One active dataset per session.

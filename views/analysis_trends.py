@@ -26,14 +26,13 @@ from core.common.data_types import ColumnKind
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.filter_types import ColumnInfo
 from core.common.trend_types import MAX_WINDOW, Period, TrendConfig
-from state import session_manager, workspace_manager
+from state import export_manager, session_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components, explorer
 from views import analysis_measures, analysis_outputs
 from views.analysis_group_by import INPUT_LABELS
 
 DRAFT_KEY: Final = session_manager.dataset_scoped_key("analysis.trends.draft")
-EXPORT_KEY: Final = session_manager.dataset_scoped_key("analysis.trends.export")
 POSITION_KEY: Final = session_manager.dataset_scoped_key("analysis.trends.first_row")
 SAVED_KEY: Final = session_manager.dataset_scoped_key("analysis.trends.saved")
 
@@ -213,7 +212,6 @@ def _render_actions(store, selected: SourceRef, base: str, config: TrendConfig |
             icon=":material/error:",
         )
     else:
-        store.pop(EXPORT_KEY, None)
         st.success(
             f"Computed {_count(result.details['periods'], 'period')} from "
             f"{_count(result.details['input_rows'], 'row')}.",
@@ -298,11 +296,9 @@ def _render_result(store, selected: SourceRef, base: str, config: TrendConfig | 
     analysis_outputs.render_save(store, WorkArea.TRENDS, base, current=current, saved_key=SAVED_KEY)
     analysis_outputs.render_export(
         store,
-        WorkArea.TRENDS,
         base,
-        summary.result_id,
+        export_manager.result_key(WorkArea.TRENDS),
         current=current,
-        export_key=EXPORT_KEY,
         file_name=f"Trend of {input_label}",
         sheet_name="Trend",
     )

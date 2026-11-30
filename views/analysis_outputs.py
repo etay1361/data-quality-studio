@@ -19,13 +19,11 @@ import logging
 from collections.abc import Callable
 from typing import Final
 
-import pandas as pd
 import streamlit as st
 
 from core.common.analysis_types import SavedArtifact, WorkArea
 from core.common.exceptions import AnalysisError, ExportError, NoActiveDatasetError
-from core.exporting import tabular_export
-from state import workspace_manager
+from state import export_manager, workspace_manager
 from ui import analysis as analysis_ui
 from ui import components
 
@@ -84,79 +82,72 @@ def render_save(
 
 def render_export(
     store,
-    area: WorkArea,
     base: str,
-    token: str,
+    target: str,
     *,
     current: bool,
-    export_key: str,
-    file_name: str,
-    sheet_name: str,
-    load: Callable[[], tuple[str, pd.DataFrame] | None] | None = None,
+    file_name: str | None = None,
+    sheet_name: str | None = None,
 ) -> None:
-    """``token`` identifies the data shown now (a result ID by default); ``load``
-    returns the current token and data, by default the area's latest result."""
+    """Download buttons for ``target`` (an ``export_manager`` key) in each format.
+
+    Files are built when a button is clicked (deferred), from the stored snapshot shown
+    now; nothing is kept in the session. An export that would be refused is not offered,
+    and the reason is shown; the notes say what the file will contain.
+    """
     st.markdown("**Quick export**")
     if not current:
         st.warning(
-            "This result is Outdated; the exported file contains it as it is.",
+            "This is Outdated; the exported file contains it as it is, and its name says so.",
             icon=":material/update:",
         )
-    prepared = store.get(export_key)
-    if prepared is None or prepared.get("result_id") != token:
-        prepared = {"result_id": token, "files": {}}  # bound to this result
-        store[export_key] = prepared
-    for column, (fmt, label) in zip(st.columns(len(FORMATS)), FORMATS.items(), strict=True):
-        with column:
-            if st.button(
-                f"Prepare {label}", key=f"{base}.prepare.{fmt}", icon=":material/description:"
-            ):
-                _prepare(store, area, prepared, fmt, file_name, sheet_name, load)
-            file = prepared["files"].get(fmt)
-            if file is not None:
-                st.download_button(
-                    f"Download {label}",
-                    data=file.data,
-                    file_name=file.file_name,
-                    mime=file.mime,
-                    key=f"{base}.download.{fmt}.{token}",
-                    icon=":material/download:",
-                )
-                analysis_ui.export_notes(file.notes)
+        if file_name is not None:  # saved items' own names already say so
+            file_name += export_manager.OUTDATED_SUFFIX
+    render_downloads(store, base, target, file_name=file_name, sheet_name=sheet_name)
     st.caption(
-        "Exports contain every row and column of the result, without row labels. CSV is "
-        "UTF-8 and stores text only; XLSX keeps text literal and refuses tables over "
-        "Excel's limits."
+        "Exports contain every row and column, without row labels. CSV is UTF-8 and stores "
+        "text only; XLSX keeps text literal and refuses tables over Excel's limits."
     )
 
 
-def _latest_result(store, area: WorkArea) -> tuple[str, pd.DataFrame] | None:
-    result = workspace_manager.get_result(store, area)
-    return None if result is None else (result.result_id, result.data)
-
-
-def _prepare(
-    store, area: WorkArea, prepared: dict, fmt: str, name: str, sheet_name: str, load
+def render_downloads(
+    store, base: str, target: str, *, file_name: str | None = None, sheet_name: str | None = None
 ) -> None:
-    try:
-        loaded = load() if load is not None else _latest_result(store, area)
-        if loaded is None or loaded[0] != prepared["result_id"]:
-            st.warning("The result changed; prepare the file again.", icon=":material/update:")
-            return
-        data = loaded[1]
-        with st.spinner(f"Preparing {FORMATS[fmt]}…"):
-            if fmt == "csv":
-                file = tabular_export.csv_export(data, name)
+    """One column per format: a deferred download button, or why there is none."""
+    for column, (fmt, label) in zip(
+        st.columns(len(export_manager.FORMATS)), export_manager.FORMATS.items(), strict=True
+    ):
+        with column:
+            try:
+                checked = export_manager.check(store, target, fmt, file_name=file_name)
+                build = (
+                    None
+                    if checked.problems
+                    else export_manager.downloader(
+                        store, target, fmt, file_name=file_name, sheet_name=sheet_name
+                    )
+                )
+            except (AnalysisError, ExportError, NoActiveDatasetError) as error:
+                st.caption(components.literal(str(error)))
+                continue
+            except Exception:  # an unexpected failure must not break the page
+                logger.exception("Checking the %s export of %s failed", fmt, target)
+                st.caption("This file cannot be offered: an unexpected error occurred.")
+                continue
+            st.download_button(
+                f"Download {label}",
+                data=build if build is not None else b"",
+                file_name=checked.preflight.file_name,
+                mime=checked.preflight.mime,
+                key=f"{base}.download.{fmt}",
+                icon=":material/download:",
+                disabled=build is None,
+                on_click="ignore",  # no rerun: the file is built from what is shown now
+                help="Builds the file when you click and downloads it.",
+            )
+            if checked.problems:
+                st.caption(
+                    f"{label} is not available: " + components.literal(" ".join(checked.problems))
+                )
             else:
-                file = tabular_export.xlsx_export(data, name, sheet_name=sheet_name)
-    except ExportError as error:
-        st.error(components.literal(str(error)), icon=":material/error:")
-        return
-    except Exception:  # an unexpected failure must not break the page or change state
-        logger.exception("Export (%s) of the %s result failed", fmt, area.label)
-        st.error(
-            "The file could not be prepared because of an unexpected error. Nothing was changed.",
-            icon=":material/error:",
-        )
-        return
-    prepared["files"][fmt] = file
+                analysis_ui.export_notes(checked.preflight.notes)
