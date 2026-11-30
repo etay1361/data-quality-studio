@@ -124,6 +124,21 @@ def undrawn_values(config: ChartConfig, data: pd.DataFrame) -> int:
     return sum(1 for drawn in _floats(present) if drawn is None)
 
 
+def export_figure(config: ChartConfig, data: pd.DataFrame, details: dict) -> go.Figure:
+    """The same figure laid out for a PNG file: room around the title, axes, and legend,
+    on the chart's background (Kaleido draws it at 1,200 × 700, twice the resolution)."""
+    exported = figure(config, data, details)
+    exported.update_layout(
+        width=1_200,
+        height=700,
+        margin={"l": 72, "r": 48, "t": 88, "b": 72},
+        title={"x": 0.02, "xanchor": "left", "font": {"size": 22}},
+        font={"size": 15},
+        legend={"y": -0.16},
+    )
+    return exported
+
+
 def _measure_name(config: ChartConfig) -> str:
     return config.measure.name if config.measure is not None else "Row count"
 

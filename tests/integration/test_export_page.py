@@ -10,7 +10,7 @@ from core.cleaning.duplicates import RemoveDuplicateRows
 from core.common.analysis_types import SourceRef, WorkArea
 from core.common.data_types import ImportOptions
 from core.common.filter_types import FilterCondition, FilterConfig, FilterOperator
-from core.exporting import tabular_export
+from core.exporting import chart_export, tabular_export
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
 
@@ -123,3 +123,51 @@ def test_a_refused_xlsx_is_explained_and_not_offered(page, downloads, monkeypatc
     (xlsx,) = [b for b in page.get("download_button") if b.proto.id.endswith(".item.download.xlsx")]
     assert xlsx.disabled and "orders_Cleaned_v1.xlsx" not in downloads.names()
     assert downloads.fetch("orders_Cleaned_v1.csv")  # CSV is still offered
+
+
+# --- Chart images (Milestone 6.2) ----------------------------------------------------
+
+
+def saved_chart(page: AppTest):
+    from core.common.aggregation_types import AggFunction, Measure
+    from core.common.chart_types import ChartConfig, ChartType
+
+    store = Store(page.session_state)
+    bar = ChartConfig(
+        ChartType.BAR, category="city", measure=Measure(AggFunction.ROW_COUNT, None, "n")
+    )
+    workspace_manager.run_chart(store, SourceRef.cleaned(), bar)
+    chart = workspace_manager.save_chart(store, "Orders by city")
+    check(page.run())
+    return chart
+
+
+@pytest.mark.skipif(
+    not chart_export.png_status().available,
+    reason="Kaleido or a Chrome/Chromium browser is not available here",
+)
+def test_saved_charts_download_a_png_drawn_on_the_server(page: AppTest, downloads) -> None:
+    chart = saved_chart(page)
+    choose(page, f"artifact:{chart.artifact_id}")
+    assert "Drawn on the server from the saved chart data" in text(page, "caption")
+    image = downloads.fetch("Orders_by_city.png")
+    assert image.startswith(b"\x89PNG")
+    assert downloads.fetch("Orders_by_city_chart_data.csv")  # the data still downloads
+    assert "The PDF quality report" in text(page, "markdown")  # still planned
+
+
+def test_outdated_and_unavailable_images(page: AppTest, downloads, monkeypatch) -> None:
+    chart = saved_chart(page)
+    store = Store(page.session_state)
+    cleaning_manager.apply_preview(
+        store, cleaning_manager.create_preview(store, RemoveDuplicateRows())
+    )
+    monkeypatch.setattr(chart_export, "png_status", lambda: chart_export.PngStatus(True))
+    check(page.run())
+    choose(page, f"artifact:{chart.artifact_id}")
+    assert "Orders_by_city_Outdated.png" in downloads.names()
+    reason = "No Chrome or Chromium browser was found on the server."
+    monkeypatch.setattr(chart_export, "png_status", lambda: chart_export.PngStatus(False, reason))
+    check(page.run())
+    (png,) = [b for b in page.get("download_button") if b.proto.id.endswith(".download.png")]
+    assert png.disabled and f"PNG is not available: {reason}" in text(page, "caption")

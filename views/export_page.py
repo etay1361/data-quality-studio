@@ -10,7 +10,10 @@ when a button is clicked from the snapshot shown (``state.export_manager``); an 
 that would be refused is not offered, and the reason is shown. Outdated items are
 exported as they are, with a warning, and their file names end with "(Outdated)".
 
-Chart images (PNG) and the PDF quality report follow in later Phase 6 milestones.
+Milestone 6.2: saved charts also offer a PNG image, drawn on the server with Kaleido
+from their saved chart data and settings (``core.exporting.chart_export``), never
+recalculated; where Kaleido or a browser is missing, it is not offered and the reason is
+shown. The PDF quality report follows in a later Phase 6 milestone.
 """
 
 from typing import Final
@@ -18,9 +21,11 @@ from typing import Final
 import pandas as pd
 import streamlit as st
 
+from core.common.exceptions import AnalysisError, ExportError
 from state import dataset_manager, export_manager, session_manager
 from ui import analysis as analysis_ui
 from ui import components
+from ui import visualizations as charts_ui
 from views import analysis_outputs
 
 TITLE: Final = "Export"
@@ -52,13 +57,11 @@ def render() -> None:
     st.caption(f"{len(shown):,} of {len(items):,} exportable items shown.")
     if shown:
         _render_item(store, key, shown)
-    st.subheader("Charts and report")
+    st.subheader("Quality report")
     components.not_yet_available(
-        feature="Chart images (PNG) and the PDF quality report",
+        feature="The PDF quality report",
         phase=6,
-        explanation="Saved charts' data can be exported above. Chart images can already be "
-        "downloaded from each chart on the Analysis page; the Export page will offer them "
-        "and the PDF quality report in the next milestones.",
+        explanation="The report with its seven selectable sections arrives in the next milestone.",
     )
 
 
@@ -117,6 +120,36 @@ def _render_item(store, key: str, shown) -> None:
                 "“(Outdated)”."
             )
         analysis_outputs.render_downloads(store, f"{key}.item", item.key)
+        if item.image_name is not None:
+            _render_image(store, key, item)
+
+
+def _render_image(store, key: str, item) -> None:
+    """A saved chart's PNG, drawn on the server from its saved data and settings."""
+    st.markdown("**Chart image**")
+    build = None
+    try:
+        checked = export_manager.png_check(store, item.key)
+        if not checked.problems:
+            build = export_manager.png_downloader(store, item.key, charts_ui.export_figure)
+    except (AnalysisError, ExportError) as error:
+        st.caption(components.literal(str(error)))
+        return
+    st.download_button(
+        "Download PNG",
+        data=build if build is not None else b"",
+        file_name=checked.preflight.file_name,
+        mime=checked.preflight.mime,
+        key=f"{key}.item.download.png",
+        icon=":material/image:",
+        disabled=build is None,
+        on_click="ignore",  # no rerun: the image is drawn from what is shown now
+        help="Draws the image on the server when you click (a few seconds) and downloads it.",
+    )
+    if checked.problems:
+        st.caption("PNG is not available: " + components.literal(" ".join(checked.problems)))
+    else:
+        analysis_ui.export_notes(checked.preflight.notes)
 
 
 if __name__ == "__main__":

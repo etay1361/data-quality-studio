@@ -7,3 +7,6 @@ numpy~=2.5.4
 plotly~=7.1.0
 openpyxl~=3.1.5
 reportlab~=5.1.0
+# Server-side PNG chart export (Milestone 6.2). Needs Chrome or Chromium on the server:
+# installed locally, or the chromium package from packages.txt on Streamlit Community Cloud.
+kaleido~=1.5.2

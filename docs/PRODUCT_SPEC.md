@@ -837,6 +837,13 @@ The MVP does not require export history.
 - Outdated items are exported as they are, with a warning that names every reason, and their file names end with "(Outdated)" (on the Export page and in Quick export). Files contain data only: no provenance rows or sheets.
 - Quick export on the Analysis page (every work area, the Enriched data, and saved results) works the same way: no "Prepare" step; download buttons with their notes, refusals, and Outdated names.
 
+### Chart export as implemented (Phase 6, Milestone 6.2)
+
+- On the Export page, every saved chart offers its PNG image next to its chart data (CSV/XLSX). The image is drawn on the server with Kaleido from the chart's saved chart data and settings, exactly as saved, never recalculated: 1,200 × 700 at twice the resolution (2,400 × 1,400 pixels), in the app's chart styling with room around the title, axes, and legend. Its file name is the chart's name, ending with "(Outdated)" when the chart is Outdated.
+- Where the image cannot be made (no Kaleido, no Chrome or Chromium browser on the server, unreadable saved settings, or a chart with nothing to draw), the PNG button is not offered and the reason is shown, with the chart's own PNG button on the Analysis page as the alternative; the chart data stays downloadable. An unexpected failure while drawing is logged, and the browser reports that the file could not be generated.
+- Images are drawn when the button is clicked (a few seconds: each image starts a headless browser), one at a time; repeated or concurrent requests wait for each other. Nothing is kept between images.
+- The browser-side PNG button on every chart (Analysis page) is unchanged.
+
 ## 11. Session and State Management
 
 - One active dataset per session.

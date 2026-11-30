@@ -42,9 +42,10 @@ from core.common.analysis_types import (
     SourceRef,
     WorkArea,
 )
+from core.common.chart_types import ChartConfig
 from core.common.data_types import DatasetSource
 from core.common.exceptions import AnalysisSourceError, ExportError
-from core.exporting import tabular_export
+from core.exporting import chart_export, tabular_export
 from core.exporting.tabular_export import ExportPreflight
 from state import dataset_manager, session_manager, workspace_manager
 
@@ -69,6 +70,7 @@ class ExportItem:
     saved_at: datetime | None
     file_name: str  # the file name without its extension (Outdated suffix included)
     token: str  # its identity: changes whenever its data could
+    image_name: str | None = None  # saved charts: the PNG's name (Outdated suffix included)
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,7 @@ def list_exports(store: Mapping[str, Any]) -> tuple[ExportItem, ...]:
                 saved_at=artifact.created_at,
                 file_name=_outdated(name, status),
                 token=f"artifact:{artifact.artifact_id}:{artifact.name}",
+                image_name=_outdated(artifact.name, status) if chart else None,
             )
         )
     return tuple(items)
@@ -193,6 +196,92 @@ def check(store, key: str, fmt: str, *, file_name: str | None = None) -> ExportC
             cache.clear()
         cache[(target.token, fmt, target.file_name)] = cached
     return ExportCheck(target.token, cached)
+
+
+# --- Chart images (Milestone 6.2) ----------------------------------------------------
+
+
+Render = Callable[[Any, pd.DataFrame, dict], Any]  # (settings, chart data, details) -> figure
+
+
+@dataclass(frozen=True, eq=False)
+class _Chart:
+    token: str
+    settings: Any  # ChartConfig
+    data: pd.DataFrame  # the saved chart data: only read
+    details: dict
+    file_name: str
+
+
+def _chart(store: Mapping[str, Any], key: str) -> _Chart:
+    """A saved chart's settings, details, and stored chart data (never recomputed)."""
+    item = next((i for i in list_exports(store) if i.key == key), None)
+    if item is None or item.image_name is None:
+        raise AnalysisSourceError("This saved chart is no longer available.")
+    artifact_id = key.split(":", 1)[1]
+    summaries = workspace_manager.list_artifact_summaries(store)
+    summary = next(a for a in summaries if a.artifact_id == artifact_id)
+    try:
+        settings = ChartConfig.from_config(summary.config["settings"])
+        details = dict(summary.config["details"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ExportError(f"The saved chart's settings cannot be read ({error}).") from error
+    data = workspace_manager.stored_data(store, SourceRef.saved_table(artifact_id))
+    return _Chart(item.token, settings, data, details, item.image_name)
+
+
+def png_check(store, key: str) -> ExportCheck:
+    """Whether a saved chart can be exported as a PNG here, its file name, and notes."""
+    try:
+        chart = _chart(store, key)
+    except ExportError as error:
+        name = next((i.image_name for i in list_exports(store) if i.key == key), None) or "chart"
+        refused = ExportPreflight(
+            f"{tabular_export.file_stem(name)}.png", chart_export.PNG_MIME, (str(error),), ()
+        )
+        return ExportCheck(key, refused)
+    problems = []
+    status = chart_export.png_status()
+    if not status.available:
+        problems.append(
+            status.reason + " Use the PNG button on the chart itself (Analysis page) instead."
+        )
+    if len(chart.data) == 0 or chart.details.get("zero_total"):
+        problems.append("The saved chart has nothing to draw, so there is no image to export.")
+    notes = (
+        f"Drawn on the server from the saved chart data and settings, never recalculated: "
+        f"{chart_export.WIDTH:,} × {chart_export.HEIGHT:,} at twice the resolution.",
+    )
+    preflight = ExportPreflight(
+        f"{tabular_export.file_stem(chart.file_name)}.png",
+        chart_export.PNG_MIME,
+        tuple(problems),
+        () if problems else notes,
+    )
+    return ExportCheck(chart.token, preflight)
+
+
+def png_downloader(store, key: str, render: Render) -> Callable[[], bytes]:
+    """A callable that draws the saved chart as a PNG when the button is clicked.
+
+    It holds the saved settings, details, and chart data only (never the session), and
+    ``render`` builds the figure from them, as the page does. Raises ``ExportError`` now
+    when the image would be refused (``png_check`` first).
+    """
+    problems = png_check(store, key).problems
+    if problems:
+        raise ExportError(" ".join(problems))
+    chart = _chart(store, key)
+    settings, data, details, token = chart.settings, chart.data, chart.details, chart.token
+
+    def build() -> bytes:
+        try:
+            return chart_export.to_png(render(settings, data, details))
+        except Exception:
+            logger.exception("Generating the PNG download of %s failed", token)
+            raise
+
+    return build
 
 
 def downloader(
