@@ -70,8 +70,10 @@ def test_saved_charts_offer_an_image_named_after_them(store: dict) -> None:
         "Orders by city chart data",
         "Orders by city",
     )
+    assert item.artifact_name == "Orders by city"  # the Export page's title for it
     tables = [i for i in export_manager.list_exports(store) if i.kind != "Chart data"]
     assert all(i.image_name is None for i in tables)  # only saved charts have images
+    assert all(i.artifact_name is None for i in tables if i.kind == "Dataset")
 
 
 @requires_browser

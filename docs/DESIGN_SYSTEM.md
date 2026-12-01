@@ -326,6 +326,13 @@ Organize the five work areas into collapsible sections. Keep configuration contr
 
 Show available artifacts and relevant export formats. Clearly identify outdated artifacts and report-section selections.
 
+- Four sections with subheaders, in a fixed order: Datasets, Saved analysis tables, Saved charts, Data quality report. Each starts with a one-line caption.
+- A section with items shows an overview table (Name, Source, Rows × columns, Freshness, Saved or Built in UTC), then the choice of one item (a horizontal radio for the few datasets, a selectbox for saved artifacts), then a bordered card: bold name and type, a caption with provenance, size, and saved time, the freshness badge, and for Outdated items the warning callout with every reason.
+- Download buttons sit in the card, one per format, with the format's notes or the reason it is unavailable as captions below; a disabled button is never shown without its reason. Saved charts show **Chart data** and **Chart image** groups.
+- An empty section is a bordered container with a neutral badge ("No saved tables") and what to do next.
+- Search and the freshness filter appear only when a section holds six or more items.
+- The report section shows the section multiselect, a table of the seven sections with Included (Yes/No) and what each will contain, the PDF button, and its notes.
+
 ## 13. Responsive Behavior
 
 Desktop is the primary target.

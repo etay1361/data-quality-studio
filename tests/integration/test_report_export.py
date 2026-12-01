@@ -180,3 +180,24 @@ def test_unicode_names_are_noted_on_the_page(report) -> None:
     assert any("letter shaping" in note for note in checked.notes)
     assert report.pages(export_manager.report_downloader(inputs, ALL_SECTIONS)()) >= 1
     assert "א" not in text_of(inputs, report)  # no cell values, in any script
+
+
+def test_the_page_is_told_what_each_section_will_contain(store) -> None:
+    contents = dict(export_manager.report_contents(export_manager.report_inputs(store)))
+    assert list(contents) == list(ALL_SECTIONS)
+    assert contents[ReportSection.QUALITY_FINDINGS].startswith("No quality checks have been run")
+    assert contents[ReportSection.CLEANING_HISTORY].startswith("No cleaning steps")
+
+    quality_manager.run_checks(store, DatasetSource.CLEANED, QualityConfig())
+    quality_manager.create_rule(store, RuleType.UNIQUE, "order_id", UniqueParams())
+    quality_manager.create_rule(store, RuleType.REQUIRED, "city", RequiredParams(), name="City")
+    quality_manager.run_enabled_rules(store, DatasetSource.CLEANED)
+    clean(store)  # the Cleaned run is now Outdated
+    contents = dict(export_manager.report_contents(export_manager.report_inputs(store)))
+    assert contents[ReportSection.QUALITY_FINDINGS] == (
+        "Latest runs: Cleaned v1 (Outdated), Original: not run."
+    )
+    assert contents[ReportSection.CUSTOM_RULES] == "2 rules, 2 with results."
+    assert contents[ReportSection.CLEANING_HISTORY] == "1 cleaning step."
+    assert contents[ReportSection.DATASET_PROFILE].startswith("Cleaned v2: 3 rows × 3 columns")
+    assert contents[ReportSection.COMPARISON] == "Original v1 and Cleaned v2."

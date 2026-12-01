@@ -94,6 +94,7 @@ class ExportItem:
     file_name: str  # the file name without its extension (Outdated suffix included)
     token: str  # its identity: changes whenever its data could
     image_name: str | None = None  # saved charts: the PNG's name (Outdated suffix included)
+    artifact_name: str | None = None  # saved tables and charts: the name it was saved under
 
 
 @dataclass(frozen=True)
@@ -163,6 +164,7 @@ def list_exports(store: Mapping[str, Any]) -> tuple[ExportItem, ...]:
                 file_name=_outdated(name, status),
                 token=f"artifact:{artifact.artifact_id}:{artifact.name}",
                 image_name=_outdated(artifact.name, status) if chart else None,
+                artifact_name=artifact.name,
             )
         )
     return tuple(items)
@@ -465,3 +467,52 @@ def report_downloader(inputs: ReportInputs, sections) -> Callable[[], bytes]:
             raise
 
     return build
+
+
+def report_contents(inputs: ReportInputs) -> tuple[tuple[ReportSection, str], ...]:
+    """What each report section will contain, from the snapshot it will be built from
+    (Export page, Milestone 6.4). A section without its information says so in the
+    report; this tells the user before they choose."""
+    runs = {r.run.identity.source: r for r in inputs.quality}
+
+    def run_text(source: DatasetSource) -> str:
+        run = runs.get(source)
+        if run is None:
+            return f"{source.label}: not run"
+        state = "Current" if run.current else "Outdated"
+        return f"{source.label} v{run.run.identity.version} ({state})"
+
+    quality = (
+        "No quality checks have been run: the section says so."
+        if not runs
+        else "Latest runs: "
+        + ", ".join(run_text(s) for s in (DatasetSource.CLEANED, DatasetSource.ORIGINAL))
+        + "."
+    )
+    rules = len(inputs.rules)
+    with_results = sum(1 for rule in inputs.rules if rule.runs)
+    rules_text = (
+        "No custom rules are defined: the section says so."
+        if not rules
+        else f"{rules:,} {'rule' if rules == 1 else 'rules'}, {with_results:,} with results."
+    )
+    steps = sum(1 for entry in inputs.history if entry.operation_type != "original")
+    history = (
+        "No cleaning steps have been applied: the section says so."
+        if not steps
+        else f"{steps:,} cleaning {'step' if steps == 1 else 'steps'}."
+    )
+    cleaned = f"Cleaned v{inputs.cleaned_version}: {len(inputs.cleaned):,} rows × "
+    cleaned += f"{inputs.cleaned.shape[1]:,} columns"
+    return (
+        (ReportSection.EXECUTIVE_SUMMARY, "Quality Scores, key counts, and highlights."),
+        (ReportSection.DATASET_PROFILE, f"{cleaned}; counts and types, no values."),
+        (ReportSection.QUALITY_FINDINGS, quality),
+        (ReportSection.CUSTOM_RULES, rules_text),
+        (ReportSection.CLEANING_HISTORY, history),
+        (
+            ReportSection.COMPARISON,
+            f"Original v{inputs.original_version} and Cleaned v{inputs.cleaned_version}.",
+        ),
+        (ReportSection.NOTES, "Definitions, freshness, and how names are printed."),
+    )

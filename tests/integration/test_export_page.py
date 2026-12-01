@@ -1,4 +1,4 @@
-"""The Export page: tables (6.1), chart images (6.2), and the PDF report (6.3), AppTest."""
+"""The Export Center (6.4): datasets and tables (6.1), charts (6.2), the report (6.3)."""
 
 import re
 from collections.abc import Callable, MutableMapping
@@ -75,41 +75,80 @@ def widget(app: AppTest, kind: str, suffix: str):
     return next(w for w in getattr(app, kind) if str(w.key).endswith(suffix))
 
 
-def overview(app: AppTest):
-    (table,) = [d for d in app.dataframe if "Name" in d.value.columns]
-    return table.value
+def overview(app: AppTest, section: int):
+    """The overview table of a section: 0 Datasets, 1 Saved tables, 2 Saved charts."""
+    tables = [d.value for d in app.dataframe if "Name" in d.value.columns]
+    shown = [s.value for s in app.subheader]
+    empty = {
+        1: "No saved tables yet." in text(app, "markdown"),
+        2: "No saved charts yet." in text(app, "markdown"),
+    }
+    assert "Datasets" in shown
+    return tables[section - sum(1 for s in range(1, section) if empty[s])]
 
 
-def choose(app: AppTest, key: str) -> AppTest:
-    return check(widget(app, "selectbox", ".choice").set_value(key).run())
+def choose(app: AppTest, section: str, key: str) -> AppTest:
+    kind = "radio" if section == "datasets" else "selectbox"
+    return check(widget(app, kind, f".{section}.choice").set_value(key).run())
 
 
-def test_only_datasets_and_saved_artifacts_are_listed(page: AppTest) -> None:
-    assert overview(page)["Name"].tolist() == ["Original", "Cleaned"]  # the filters: not yet
-    workspace_manager.save_table(Store(page.session_state), WorkArea.FILTERS, "Not Oslo")
+def buttons(app: AppTest, suffix: str) -> list:
+    return [b for b in app.get("download_button") if b.proto.id.endswith(suffix)]
+
+
+SECTIONS = ["Datasets", "Saved analysis tables", "Saved charts", "Data quality report"]
+
+
+def test_four_sections_and_their_empty_states(page: AppTest) -> None:
+    assert [s.value for s in page.subheader] == SECTIONS
+    assert overview(page, 0)["Name"].tolist() == ["Original", "Cleaned"]
+    assert "Enriched: not built yet." in text(page, "caption")
+    markdown = text(page, "markdown")
+    assert "No saved tables yet." in markdown and "No saved charts yet." in markdown
+    assert "Quick export" in markdown  # where temporary results are exported
+    assert "0 saved tables · 0 saved charts" in text(page, "caption")
+    assert len(page.selectbox) == 0  # nothing to choose in the empty sections
+
+
+def test_only_saved_artifacts_are_listed_never_temporary_results(page: AppTest) -> None:
+    store = Store(page.session_state)
+    workspace_manager.save_table(store, WorkArea.FILTERS, "Not Oslo")
+    workspace_manager.create_enriched(store, SourceRef.cleaned())
     check(page.run())
-    assert overview(page)["Name"].tolist() == ["Original", "Cleaned", "Not Oslo"]
-    check(widget(page, "selectbox", ".kind").set_value("Saved table").run())
-    assert overview(page)["Name"].tolist() == ["Not Oslo"]
-    assert "1 of 3 exportable items shown." in text(page, "caption")
+    assert overview(page, 0)["Name"].tolist() == ["Original", "Cleaned", "Enriched workspace"]
+    tables = overview(page, 1)
+    assert tables["Name"].tolist() == ["Not Oslo"]  # the temporary filter result: not listed
+    assert tables["Rows × columns"].tolist() == ["3 × 3"]
+    assert "Enriched: not built yet." not in text(page, "caption")
+    assert "1 saved table · 0 saved charts" in text(page, "caption")
 
 
 def test_downloads_are_built_on_click_complete_and_named(page: AppTest, downloads) -> None:
-    choose(page, "original")
+    choose(page, "datasets", "original")
     assert "CSV stores text only" in text(page, "caption")  # the notes, before the click
     data = downloads.fetch("orders_Original_v1.csv")
     assert data.decode("utf-8-sig").count("\r\n") == 5  # header and all four rows
     assert downloads.fetch("orders_Original_v1.xlsx")[:2] == b"PK"
+    assert "orders_Cleaned_v1.csv" not in downloads.names()  # only the chosen item
+
+
+def test_each_section_offers_its_own_chosen_item(page: AppTest, downloads) -> None:
+    store = Store(page.session_state)
+    saved = workspace_manager.save_table(store, WorkArea.FILTERS, "Not Oslo")
+    check(page.run())
+    assert {"orders_Original_v1.csv", "Not_Oslo.csv"} <= set(downloads.names())
+    assert downloads.fetch("Not_Oslo.csv").decode("utf-8-sig").count("\r\n") == 4
+    assert widget(page, "selectbox", ".tables.choice").value == f"artifact:{saved.artifact_id}"
 
 
 def test_outdated_items_are_warned_and_named(page: AppTest, downloads) -> None:
     store = Store(page.session_state)
-    saved = workspace_manager.save_table(store, WorkArea.FILTERS, "Not Oslo")
+    workspace_manager.save_table(store, WorkArea.FILTERS, "Not Oslo")
     cleaning_manager.apply_preview(
         store, cleaning_manager.create_preview(store, RemoveDuplicateRows())
     )
     check(page.run())
-    choose(page, f"artifact:{saved.artifact_id}")
+    assert overview(page, 1)["Freshness"].tolist() == ["Outdated"]
     assert "This item is Outdated." in text(page, "warning")
     assert "Cleaned changed from v1 to v2." in text(page, "warning")
     assert "Not_Oslo_Outdated.csv" in downloads.names()
@@ -118,11 +157,62 @@ def test_outdated_items_are_warned_and_named(page: AppTest, downloads) -> None:
 
 def test_a_refused_xlsx_is_explained_and_not_offered(page, downloads, monkeypatch) -> None:
     monkeypatch.setattr(tabular_export, "MAX_XLSX_CELLS", 5)
-    choose(page, "cleaned")
+    choose(page, "datasets", "cleaned")
     assert "XLSX is not available: XLSX export is limited to 5 cells" in text(page, "caption")
-    (xlsx,) = [b for b in page.get("download_button") if b.proto.id.endswith(".item.download.xlsx")]
+    (xlsx,) = buttons(page, ".datasets.item.download.xlsx")
     assert xlsx.disabled and "orders_Cleaned_v1.xlsx" not in downloads.names()
     assert downloads.fetch("orders_Cleaned_v1.csv")  # CSV is still offered
+
+
+def test_many_saved_tables_with_long_names_can_be_searched(page: AppTest) -> None:
+    store = Store(page.session_state)
+    long = "Quarterly revenue by region and product category " * 3
+    for number in range(7):
+        workspace_manager.save_table(store, WorkArea.FILTERS, f"{long.strip()} {number}"[-100:])
+    workspace_manager.save_table(store, WorkArea.FILTERS, "Paid orders")
+    check(page.run())
+    assert len(overview(page, 1)) == 8
+    assert len(overview(page, 1)["Name"].iloc[0]) > 90  # whole names, not cut
+    check(widget(page, "text_input", ".tables.search").set_value("PAID").run())
+    assert overview(page, 1)["Name"].tolist() == ["Paid orders"]
+    assert "1 of 8 saved tables shown." in text(page, "caption")
+    assert len(widget(page, "selectbox", ".tables.choice").options) == 1
+    check(widget(page, "text_input", ".tables.search").set_value("nothing like it").run())
+    assert "No saved tables match the search and filter." in text(page, "caption")
+    assert not [w for w in page.selectbox if str(w.key).endswith(".tables.choice")]
+
+
+def test_a_deleted_artifact_leaves_the_section(page: AppTest, downloads) -> None:
+    store = Store(page.session_state)
+    first = workspace_manager.save_table(store, WorkArea.FILTERS, "Not Oslo")
+    second = workspace_manager.save_table(store, WorkArea.FILTERS, "Second")
+    check(page.run())
+    choose(page, "tables", f"artifact:{second.artifact_id}")
+    workspace_manager.delete_artifact(store, second.artifact_id)
+    check(page.run())
+    assert overview(page, 1)["Name"].tolist() == ["Not Oslo"]
+    assert widget(page, "selectbox", ".tables.choice").value == f"artifact:{first.artifact_id}"
+    workspace_manager.delete_artifact(store, first.artifact_id)
+    check(page.run())
+    assert "No saved tables yet." in text(page, "markdown")
+
+
+def test_a_replaced_dataset_starts_a_new_export_center(page: AppTest, downloads) -> None:
+    store = Store(page.session_state)
+    workspace_manager.save_table(store, WorkArea.FILTERS, "Not Oslo")
+    check(page.run())
+    choose(page, "datasets", "cleaned")
+    dataset_manager.import_dataset(
+        store,
+        read_dataset(SourceFile("customers.csv", b"id,name\n1,Ann\n"), ImportOptions()),
+        confirm_replace=True,
+    )
+    check(page.run())
+    assert overview(page, 0)["Rows × columns"].tolist() == ["1 × 2", "1 × 2"]
+    assert widget(page, "radio", ".datasets.choice").value == "original"  # a new choice
+    assert "No saved tables yet." in text(page, "markdown")
+    assert "customers_Original_v1.csv" in downloads.names()
+    assert "customers_quality_report_v1.pdf" in downloads.names()
 
 
 # --- Chart images (Milestone 6.2) ----------------------------------------------------
@@ -148,7 +238,7 @@ def saved_chart(page: AppTest):
 )
 def test_saved_charts_download_a_png_drawn_on_the_server(page: AppTest, downloads) -> None:
     chart = saved_chart(page)
-    choose(page, f"artifact:{chart.artifact_id}")
+    choose(page, "charts", f"artifact:{chart.artifact_id}")
     assert "Drawn on the server from the saved chart data" in text(page, "caption")
     image = downloads.fetch("Orders_by_city.png")
     assert image.startswith(b"\x89PNG")
@@ -163,12 +253,12 @@ def test_outdated_and_unavailable_images(page: AppTest, downloads, monkeypatch) 
     )
     monkeypatch.setattr(chart_export, "png_status", lambda: chart_export.PngStatus(True))
     check(page.run())
-    choose(page, f"artifact:{chart.artifact_id}")
+    choose(page, "charts", f"artifact:{chart.artifact_id}")
     assert "Orders_by_city_Outdated.png" in downloads.names()
     reason = "No Chrome or Chromium browser was found on the server."
     monkeypatch.setattr(chart_export, "png_status", lambda: chart_export.PngStatus(False, reason))
     check(page.run())
-    (png,) = [b for b in page.get("download_button") if b.proto.id.endswith(".download.png")]
+    (png,) = buttons(page, ".charts.item.download.png")
     assert png.disabled and f"PNG is not available: {reason}" in text(page, "caption")
 
 
@@ -189,7 +279,7 @@ def test_the_quality_report_is_built_on_click(page: AppTest, downloads, report) 
 
 def test_the_report_needs_a_section(page: AppTest, downloads, report) -> None:
     check(widget(page, "multiselect", ".report.sections").set_value([]).run())
-    (button,) = [b for b in page.get("download_button") if b.proto.id.endswith(".report.download")]
+    (button,) = buttons(page, ".report.download")
     assert button.disabled
     assert "The report cannot be made: Choose at least one section." in text(page, "caption")
     check(widget(page, "multiselect", ".report.sections").set_value([ReportSection.NOTES]).run())
@@ -203,3 +293,17 @@ def test_the_report_names_the_version_it_describes(page: AppTest, downloads) -> 
     )
     check(page.run())
     assert "orders_quality_report_v2.pdf" in downloads.names()
+
+
+def test_the_report_says_what_each_section_will_contain(page: AppTest) -> None:
+    (contents,) = [d.value for d in page.dataframe if "Section" in d.value.columns]
+    assert contents["Section"].tolist()[3] == "4. Custom Validation Results"
+    assert contents["Included"].tolist() == ["Yes"] * 7
+    rows = dict(zip(contents["Section"], contents["What it will contain"], strict=True))
+    assert rows["3. Automatic Quality Findings"].startswith("No quality checks have been run")
+    assert rows["4. Custom Validation Results"].startswith("No custom rules are defined")
+    assert rows["2. Dataset Profile"].startswith("Cleaned v1: 4 rows × 3 columns")
+    chosen = [ReportSection.EXECUTIVE_SUMMARY, ReportSection.NOTES]
+    check(widget(page, "multiselect", ".report.sections").set_value(chosen).run())
+    (contents,) = [d.value for d in page.dataframe if "Section" in d.value.columns]
+    assert contents["Included"].tolist() == ["Yes", "No", "No", "No", "No", "No", "Yes"]
