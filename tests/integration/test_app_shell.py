@@ -48,7 +48,8 @@ def test_sidebar_shows_identity_and_empty_dataset_status(
     sidebar = sidebar_markdown(app)
     assert "Data Quality & Analysis Studio" in sidebar
     assert "No dataset loaded" in sidebar
-    assert "Development build" in "\n".join(caption.value for caption in app.sidebar.caption)
+    captions = "\n".join(caption.value for caption in app.sidebar.caption)
+    assert "Development build · Phase 6 Export & Deployment" in captions  # the current phase
 
 
 def test_sidebar_persists_across_reruns(make_app: Callable[[], AppTest]) -> None:

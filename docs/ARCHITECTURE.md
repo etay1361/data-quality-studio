@@ -868,6 +868,11 @@ Test workflows involving state and multiple modules, including:
 - Outdated artifact behavior.
 - Quality result freshness and invalid rule handling after cleaning changes.
 
+### End-to-End Tests (Milestone 6.5)
+
+- `tests/integration/test_end_to_end.py`: Import → Profiling → Quality → Cleaning → Analysis → Export through the real managers, with all six pages rendered (AppTest) on the resulting state and the same dataset and versions checked on each. Covers the sample, a problematic workbook (title rows above the header, mixed kinds, text that looks like a formula, Hebrew and Greek, an empty column, duplicates), one-cell and all-missing datasets, a file without data rows (refused with its reason), a 50,000-row dataset (correctness only), Restore and Reset, and session isolation and replacement. CSV, XLSX, PNG, and PDF outputs are checked against their source data or saved snapshots.
+- `tests/browser/test_real_browser.py` (opt-in: `DQS_BROWSER_TESTS=1`; skipped without Chrome or Chromium): the application on Streamlit's own server, driven in a real headless Chrome through the DevTools protocol (`choreographer`, a Kaleido dependency): the sample through all six pages (Import, Profiling, Quality Score, a Cleaning action, a generated chart with Plotly's browser-side PNG download, saving it), real downloads of CSV, XLSX, the server-side PNG, chart data, and the PDF compared with the same exports made in-process, a Cleaning Reset and the Outdated files that follow; and CSV and XLSX uploads through the file input, replacement with confirmation, and their downloads.
+
 ### Performance Tests
 
 Benchmark representative workloads and detect significant regressions where practical.

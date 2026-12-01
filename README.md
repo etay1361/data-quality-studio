@@ -91,6 +91,12 @@ ruff format --check .     # formatting check (use `ruff format .` to apply)
 
 The same checks run in GitHub Actions on every push to `main` and on pull requests (`.github/workflows/tests.yml`).
 
+Real-browser end-to-end tests are opt-in: they start the app on Streamlit's server and drive an installed Chrome or Chromium (through `choreographer`, installed with Kaleido), with real uploads, navigation, and downloads. They take about a minute and are skipped otherwise.
+
+```bash
+DQS_BROWSER_TESTS=1 python -m pytest tests/browser
+```
+
 ## Project structure
 
 | Path | Purpose |
