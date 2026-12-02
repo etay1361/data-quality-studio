@@ -139,7 +139,7 @@ The synthetic sample (`sample_data/ecommerce_sample.csv`, 1,000 orders × 15 col
 | Saving an analysis result is refused (memory budget) | Delete saved results you no longer need in Saved results, then save again. |
 | XLSX download is disabled | The table is over Excel's limits or 2,000,000 cells. Use CSV. |
 | PNG download is disabled | The server has no Chrome or Chromium browser (see [DEPLOYMENT.md](DEPLOYMENT.md)). Use the chart's PNG button on the Analysis page instead. |
-| The browser says "Failed to generate file for download" | The file could not be built on the server. Try again; if it repeats, the server log names the failure (without your data). Large XLSX and PDF builds run two at a time, so a busy server can refuse after two minutes. |
+| The browser says "Failed to generate file for download" | The file could not be built on the server. Try again; if it repeats, the server log records the failure's type and code location (the application's own log messages exclude data values). Large XLSX and PDF builds run two at a time, so a busy server can refuse after two minutes. |
 | `[?]` in the PDF report | The server's font lacks those characters. On Linux, install `fonts-dejavu-core`. |
 | Data disappeared | A reload, a new tab, or a server restart starts a new session. Nothing is stored between sessions; export your results first. |
 | `Activate.ps1` cannot be loaded (Windows) | Allow scripts for the current PowerShell session: `Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again. |

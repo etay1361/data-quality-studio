@@ -20,28 +20,50 @@ The resource limits the application enforces, how it handles your data, and what
 
 ## Privacy
 
-- **Session only.** Data lives in server memory for the browser session that imported it. There is no database, no file storage, no user accounts, and no persistence between sessions: a reload, a new tab, or a server restart starts afresh.
-- **Session isolation.** Each session has its own data and work; no cache shared between sessions holds data values.
-- **No telemetry.** Streamlit's usage statistics are turned off (`.streamlit/config.toml`). The application makes no network requests with your data. Server-side PNG export runs a local headless browser with the plotly.js bundled with Plotly, so nothing is downloaded; the font used in the dark theme is loaded from Google Fonts by your browser.
-- **Logs.** Failures are logged with their exception types and code locations only, never exception messages, cell values, file contents, or names you typed. Log messages carry identifiers (an export's kind and ID, a cleaning operation's type), not names. Server-side PNG timings are logged. Libraries outside the application keep their own logging settings.
-- **Exports.** Files contain what you export, without provenance rows. The PDF report contains names, counts, and rates only, never data rows or cell values.
+These statements describe what the application's own code is designed to do, and what its tests check. They have not been independently audited, and they do not cover Streamlit, the browser, the hosting platform, or third-party libraries, which behave according to their own design and settings.
+
+What the application controls:
+
+- **Session only.** The application keeps imported data and all work in Streamlit's session state, in server memory, for the browser session that imported it. It has no database, no file storage of its own, no user accounts, and no project persistence: a reload, a new tab, or a server restart starts a new, empty session. Streamlit keeps a built download file in its own media storage until its cleanup; how long other components keep data in memory is outside the application's control.
+- **Session isolation.** Each session's data and work are held in that session's state. The application's own process-wide caches (font and browser detection) hold no data values; the date-parsing cache lives only for one conversion (reviewed in Milestone 6.6).
+- **No network requests with your data from the application's code.** Server-side PNG export runs a headless browser on the server with the plotly.js bundled with Plotly, configured not to load it from the internet. The font of the dark theme is loaded from Google Fonts by your browser. Streamlit and other libraries may make their own requests (for example the platform's usage statistics on Community Cloud, below).
+- **The application's logs.** The application's own log calls record failures with their exception types and code locations, not exception messages, cell values, file contents, or names you typed, and their messages carry identifiers (an export's kind and ID, a cleaning operation's type) rather than names; server-side PNG timings are logged. Streamlit, Kaleido, and other libraries log according to their own settings and may record other details.
+- **Exports.** Files contain what you export, without provenance rows. The PDF report is built from names, counts, and rates and contains no data rows or cell values.
+
+### Running locally compared with Streamlit Community Cloud
+
+The application behaves the same in both places; the platform around it does not. On Community Cloud, Streamlit (the platform operator) runs the server, and some settings of `.streamlit/config.toml` are replaced by the platform ([Status and limitations](https://docs.streamlit.io/deploy/streamlit-community-cloud/status)).
+
+| | Running locally | Streamlit Community Cloud |
+|---|---|---|
+| Where data is processed | Your computer or server | Streamlit's servers in the United States |
+| Streamlit usage statistics | Off (`browser.gatherUsageStats = false`) | **On**: the platform sets `gatherUsageStats = true` |
+| Cross-site request forgery protection | On (Streamlit's default) | **Off**: the platform sets `server.enableXsrfProtection = false` |
+| Error details shown to users | Streamlit's default | Off: the platform sets `client.showErrorDetails = false` |
+| Who can open the app | Whoever can reach the server | A private app: invited viewers, after signing in; a public app: anyone with its address |
+| Logs | The terminal that runs Streamlit | The app's log in *Manage app*, for the app's developers |
+| Upload limit (20 MB) | `.streamlit/config.toml` | The same setting (not replaced by the platform) |
+
+Community Cloud's own terms and privacy policy apply to data processed there. Do not upload data to a deployed app that you are not allowed to process on a third-party service in the United States.
 
 ## Security
 
-This is a single-user analysis tool without authentication. It makes **no security guarantees**; do not upload data you are not allowed to process on the machine or service that runs it.
+This is a single-user analysis tool without authentication. It makes **no security guarantees** and has not had an independent security review; do not upload data you are not allowed to process on the machine or service that runs it.
 
-What it does to reduce risk:
+What the application does to reduce risk (design measures checked by its tests):
 
-- **Untrusted text is displayed literally.** File, sheet, and column names and cell values are escaped before they are shown, so they are never interpreted as Markdown, HTML, or links.
-- **Spreadsheet formulas are never executed or created.** XLSX formulas are read as their saved values and never calculated. Exported CSV text that a spreadsheet could run as a formula is prefixed with an apostrophe, and exported XLSX text is always literal.
+- **Untrusted text is displayed literally.** File, sheet, and column names and cell values are escaped before the application shows them, so that they are displayed as text rather than interpreted as Markdown, HTML, or links.
+- **Spreadsheet formulas are not executed or created.** XLSX formulas are read as their saved values and not calculated. Exported CSV text that a spreadsheet could run as a formula is prefixed with an apostrophe, and exported XLSX text is written as literal text.
 - **Workbooks are checked before they are read** (archive and part sizes, member count, shared text, worksheet grid, damaged, encrypted, or malformed archives and XML, and XML with a document type declaration). A high compression ratio alone is not refused.
-- **Calculated columns are built with a guided builder only;** nothing you type is executed as code.
+- **Calculated columns are built with a guided builder only;** what you type is not executed as code.
+
+On Streamlit Community Cloud the platform turns off Streamlit's cross-site request forgery protection (see the table above); this is outside the application's control.
 
 ## Known limitations
 
 - **Server-side PNG downloads (unresolved).** In the real-browser tests of Milestone 6.5, a server-side PNG download twice produced no file within 60 seconds (about 2 in 16 runs). After the changes of Milestone 6.6 it was not reproduced in six runs, and its cause is not established. Once, under a suspended overnight session, Kaleido reported that it could not close its browser, and the process did not exit afterwards; the 30-second limits now bound such a failure, but that behavior was not reproduced. The chart's own PNG button on the Analysis page draws in the browser and does not depend on the server.
-- **Extreme CSV files.** CSV imports have no cell limit. A 20 MB CSV of very short cells could reach about 10 million cells and use much more memory than the measured workloads; this was not measured.
-- **Memory across sessions.** The cleaning and analysis budgets apply per session and are estimates. There is no limit across sessions, so several large sessions on one server can together exceed its memory.
+- **Dense CSV files.** CSV imports have no cell limit. Two synthetic CSV files close to the 20 MB limit, each about 10 million one-character cells (50 columns), were measured locally (Milestone 6.8): imported as numbers, the process peaked at about 480 MiB and kept about 170 MiB; imported as text, profiling and all quality checks completed with a process peak of about 480 MiB. These measurements cover those specific synthetic files and steps only; they do not establish a memory bound for every CSV file, for other steps (cleaning, analysis, exports) on such files, or for Community Cloud.
+- **Memory across sessions.** The cleaning and analysis budgets apply per session and are estimates. There is no limit across sessions, so several large sessions on one server can together exceed its memory. On Community Cloud all sessions share one app, whose memory is between 690 MB and 2.7 GB according to Streamlit's documentation (subject to change); measured locally, the application process peaked at about 0.4 to 0.5 GiB for one large workload, and Chromium at about 0.63 to 0.82 GiB while a server-side PNG is drawn, so one session drawing a PNG can already exceed the lower figure. An app over its resource limits slows down or stops until it is rebooted.
 - **Cloud performance not verified.** All measurements are local (see [ARCHITECTURE.md](ARCHITECTURE.md), section 12). Memory limits, speed, Chromium, fonts, and the python-bidi wheel on Streamlit Community Cloud are verified only at deployment ([DEPLOYMENT.md](DEPLOYMENT.md)).
 - **Text in reports.** The PDF report shapes no scripts: Arabic and Indic scripts are marked as unsupported, and characters the server's font cannot draw are marked `[?]`, with counts in the report.
 - **Session-scoped work.** No project save or load, no export history, no collaboration, and no background jobs (see the product scope in [PRODUCT_SPEC.md](PRODUCT_SPEC.md), section 14).

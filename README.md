@@ -107,8 +107,8 @@ The application process peaked at 420 MiB, plus about 0.65 GiB for Chromium whil
 ## Limits, privacy, and known limitations
 
 - Files up to 20 MB; XLSX worksheets up to 3,000,000 cells; XLSX exports up to 2,000,000 cells (CSV has no export limit). Cleaning history and analysis results have per-session memory budgets.
-- Data lives only in the browser session on the server: no accounts, no database, no persistence between sessions, and no telemetry. Logs never contain cell values or names you typed.
-- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for extreme CSV files, no memory limit across sessions, and performance on Streamlit Community Cloud that is not yet verified.
+- The application keeps data in the browser session's state on the server: no accounts, no database, and no persistence between sessions. Its own code makes no network requests with your data and its own log messages exclude data values; Streamlit, the hosting platform, and third-party libraries follow their own behavior (Streamlit Community Cloud, for example, turns usage statistics on and hosts apps in the United States). These are design statements checked by tests, not an independent audit.
+- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for CSV files (dense files close to 20 MB were measured, without establishing a general bound), no memory limit across sessions, and performance on Streamlit Community Cloud that is not yet verified.
 
 Full details: [docs/LIMITS_AND_PRIVACY.md](docs/LIMITS_AND_PRIVACY.md).
 
