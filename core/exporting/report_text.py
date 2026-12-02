@@ -266,6 +266,21 @@ def _paragraph_class() -> type:
         line rules for each wrapped line. Its lines stay in logical order for wrapping
         and for splitting across pages; only drawing sees them in display order."""
 
+        def split(self, availWidth, availHeight):  # noqa: N803 (ReportLab's names)
+            """Each part keeps the whole paragraph's text and where it starts in it, so
+            a part continued on the next page is drawn with the paragraph's levels
+            (UAX #9 resolves a paragraph as a whole; a page break does not end it)."""
+            context = _paragraph_context(self)
+            parts = super().split(availWidth, availHeight)
+            if context is not None and len(parts) == 2:
+                text, start = context
+                first, rest = parts
+                first._bidi_context = (text, start)
+                end = _after_lines(text, start, first.blPara.lines)
+                if end is not None:
+                    rest._bidi_context = (text, end)
+            return parts
+
         def drawPara(self, debug=0):  # noqa: N802 (ReportLab's name)
             logical = self.blPara
             shown = _display_lines(self, logical)
@@ -287,12 +302,15 @@ def bidi_paragraph(markup: str, style) -> Any:
 
 def _display_lines(paragraph, lines_of):
     if all(isinstance(line, tuple) for line in lines_of.lines):  # (space, words): one style
-        # The part of a paragraph split across pages keeps only its lines (no plain
-        # text): it is then resolved on its own, from the text of those lines.
         joined = " ".join(" ".join(words) for _, words in lines_of.lines)
         if not has_rtl(joined):
             return None
+        context = getattr(paragraph, "_bidi_context", None)
+        if context is not None:  # a part of a paragraph split across pages
+            text, start = context
+            return lines_of.clone(lines=_simple_lines(text, lines_of.lines, start))
         text = paragraph.getPlainText()
+        # Without its context (it could not be matched), a part is resolved on its own.
         source = text if "".join(joined.split()) == "".join(text.split()) else joined
         return lines_of.clone(lines=_simple_lines(source, lines_of.lines))
     shown = [_styled_line(line) for line in lines_of.lines]  # each line checked for RTL
@@ -301,10 +319,35 @@ def _display_lines(paragraph, lines_of):
     return lines_of.clone(lines=shown)
 
 
-def _simple_lines(text: str, lines) -> list:
-    """Lines of words in one style: the paragraph's levels, each line reordered."""
+def _paragraph_context(paragraph) -> tuple[str, int] | None:
+    """The whole paragraph's text and where this part starts in it, for right-to-left
+    text in one style (styled lines are resolved one by one)."""
+    context = getattr(paragraph, "_bidi_context", None)
+    if context is not None:
+        return context
+    text = paragraph.getPlainText()
+    return (text, 0) if text and has_rtl(text) else None
+
+
+def _after_lines(text: str, start: int, lines) -> int | None:
+    """Where the text after these lines begins, or None when they cannot be matched."""
+    cursor = start
+    for line in lines:
+        if not isinstance(line, tuple):
+            return None
+        for word in line[1]:
+            at = text.find(word, cursor)
+            if at < 0:
+                return None
+            cursor = at + len(word)
+    return cursor
+
+
+def _simple_lines(text: str, lines, start: int = 0) -> list:
+    """Lines of words in one style: the paragraph's levels, each line reordered.
+    ``start`` is where these lines begin in ``text`` (a part after a page break)."""
     paragraph_levels = levels(text)
-    cursor, result = 0, []
+    cursor, result = start, []
     for extra, words in lines:
         line_levels: list[int] = []
         for number, word in enumerate(words):

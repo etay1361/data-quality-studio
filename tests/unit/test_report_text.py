@@ -163,6 +163,85 @@ def test_paragraphs_that_split_across_pages_stay_in_logical_order() -> None:
     assert first.blPara.lines[0][1][:2] == ["שורה", "0"]
 
 
+def vera_font():
+    """ReportLab's own Bitstream Vera, registered under a test name: other metrics, so
+    lines break elsewhere than with the system font."""
+    import reportlab
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    if "Test-Vera" not in pdfmetrics.getRegisteredFontNames():
+        path = Path(reportlab.__file__).parent / "fonts" / "Vera.ttf"
+        pdfmetrics.registerFont(TTFont("Test-Vera", str(path)))
+    return "Test-Vera"
+
+
+def displayed(paragraph) -> list[str]:
+    shown = report_text._display_lines(paragraph, paragraph.blPara)
+    return [" ".join(words) for _, words in shown.lines]
+
+
+@pytest.mark.parametrize("font_name", ["system", "vera"])
+def test_a_page_break_does_not_change_the_display_order(font_name) -> None:
+    # Regression (Milestone 6.8, found by CI on Linux): a part continued after a page
+    # break was resolved without the text before it, so a number starting the part
+    # ("33" continuing "...שורה 33") was drawn on the left instead of in its run.
+    name = report_font().regular if font_name == "system" else vera_font()
+    style = ParagraphStyle("t", fontName=name, fontSize=12, leading=16)
+    text = " ".join(f"שורה {n} עם מילים בעברית" for n in range(150))
+    # Break the page right before a line that starts with a number, whatever the
+    # font's metrics, so that case is always exercised (ReportLab keeps at least two
+    # lines on each side of a break).
+    for width in range(300, 520, 20):
+        whole = bidi_paragraph(text, style)
+        whole.wrap(width, 10_000)
+        logical = [" ".join(words) for _, words in whole.blPara.lines]
+        starts = [i for i in range(2, len(logical) - 1) if logical[i][0].isdigit()]
+        if starts:
+            k = starts[0]
+            break
+    else:
+        pytest.fail("no line starts with a number at any width tried")
+    expected = displayed(whole)
+    paragraph = bidi_paragraph(text, style)
+    paragraph.wrap(width, 10_000)
+    first, rest = paragraph.split(width, k * 16 + 1)
+    for part in (first, rest):
+        part.wrap(width, 10_000)
+    assert [" ".join(w) for _, w in rest.blPara.lines] == logical[k:]
+    assert displayed(first) + displayed(rest) == expected  # as if there were no break
+    number = logical[k].split(" ")[0]
+    assert displayed(rest)[0].endswith(" " + number)  # in its right-to-left run
+
+
+def test_a_paragraph_over_three_pages_keeps_its_context() -> None:
+    style = ParagraphStyle("t", fontName=report_font().regular, fontSize=12, leading=16)
+    text = " ".join(f"שורה {n} עם מילים בעברית" for n in range(150))
+    # Two page breaks, each before a line that starts with a number (at least two
+    # lines on each side of every break), whatever the font's metrics.
+    for width in range(300, 520, 20):
+        whole = bidi_paragraph(text, style)
+        whole.wrap(width, 10_000)
+        logical = [" ".join(words) for _, words in whole.blPara.lines]
+        starts = [i for i in range(2, len(logical) - 1) if logical[i][0].isdigit()]
+        pairs = [(a, b) for a in starts for b in starts if b - a >= 2]
+        if pairs:
+            k1, k2 = pairs[0]
+            break
+    else:
+        pytest.fail("no two lines start with a number at any width tried")
+    expected = displayed(whole)
+    paragraph = bidi_paragraph(text, style)
+    paragraph.wrap(width, 10_000)
+    first, rest = paragraph.split(width, k1 * 16 + 1)
+    rest.wrap(width, 10_000)
+    second, third = rest.split(width, (k2 - k1) * 16 + 1)  # the continuation splits again
+    parts = (first, second, third)
+    for part in parts:
+        part.wrap(width, 10_000)
+    assert [line for part in parts for line in displayed(part)] == expected
+
+
 # --- Printable text -------------------------------------------------------------------
 
 
