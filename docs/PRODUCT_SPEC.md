@@ -506,7 +506,7 @@ Restore and Reset (Phase 4, Milestone 6B):
 
 A failed operation must not partially modify managed data.
 
-The history keeps the data of every step so it can be restored. It is bounded (by default 50 applied steps and about 256 MiB of earlier states, an estimate): when a limit is reached, applying is refused until the user reverts, resets, or releases older restore points. A released step stays listed but can no longer be restored. Nothing is discarded automatically.
+The history keeps the data of every step so it can be restored. It is bounded (by default 50 applied steps and about 256 MiB of earlier states, an estimate): when a limit is reached, applying is refused until the user restores an earlier step or resets to Original (the refusal says so). Releasing restore points exists in the state layer (`cleaning_manager.release_restore_points`) but is not offered on the Cleaning page. A released step stays listed but can no longer be restored. Nothing is discarded automatically.
 
 ### Quality Impact
 
@@ -728,7 +728,7 @@ Do not silently omit categories.
 - Box: statistics per group from every finite value: count, minimum, quartiles by linear interpolation (pandas' default, Excel's QUARTILE.INC), median, maximum, mean, whiskers at the furthest values within 1.5 × IQR, and the count of outliers beyond them; at most 1,000 outliers are drawn (a reproducible sample of all groups), the total is reported, and the drawn outliers are kept in the chart data.
 - Draft and applied settings, Generate chart, Reset to applied settings, Clear all settings, failure handling (the previous chart is kept), and the status notes work as for the other work areas. A title (a descriptive default) can be set.
 - Saving: any number of named charts (names unique ignoring case among saved results), each a snapshot of its chart data with its settings, counts, and lineage; saved charts are listed with the saved results, drawn again from their snapshot with their freshness, and their chart data can be exported. Deleting and managing saved artifacts is part of Saved Analysis Artifacts.
-- PNG: the figure's "Download plot as PNG" button renders it in the browser (Plotly), on the chart's background, at twice the size, named after the title. No server-side export dependency is added; server-side export (Kaleido) for the Export page remains in Phase 6.
+- PNG: the figure's "Download plot as a PNG" button renders it in the browser (Plotly), on the chart's background, at twice the size, named after the title. No server-side export dependency is added in this milestone; server-side export (Kaleido) for the Export page was added in Milestone 6.2.
 
 ## 9. Analysis Sources and Saved Artifacts
 
@@ -909,7 +909,8 @@ The interface must follow the approved Design System.
 - Plotly.
 - openpyxl.
 - ReportLab.
-- Kaleido (proposed, for Plotly PNG export; its runtime and browser requirements and its compatibility with Streamlit Community Cloud must be verified before chart export is considered complete).
+- Kaleido, for server-side Plotly PNG export (implemented in Milestone 6.2; it needs a Chrome or Chromium browser, and its compatibility with Streamlit Community Cloud is verified at deployment, Milestone 6.8).
+- python-bidi, for right-to-left text in the PDF report (Milestone 6.3).
 - pytest.
 - Git and GitHub Actions.
 - Streamlit Community Cloud.

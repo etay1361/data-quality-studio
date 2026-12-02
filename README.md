@@ -1,122 +1,147 @@
 # Data Quality & Analysis Studio
 
-A Streamlit application for importing, profiling, validating, cleaning, analyzing, visualizing, and exporting tabular data.
+A Streamlit application that takes a tabular dataset from a raw CSV or Excel file to trustworthy results: import it without losing values, profile it, measure its quality, clean it with a reversible history, analyze it, and export the data, charts, and a PDF quality report.
 
-**Status:** Phase 3 — Profiling & Quality, in progress. Datasets can be imported from CSV and XLSX files or from a synthetic sample, profiled, and checked for quality issues with automatic checks and custom rules. Cleaning, analysis, and export follow; see [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
+The guiding principle is **transparency**: every result states which dataset and version it was computed from, nothing is recalculated or discarded behind your back, and results whose inputs changed are marked *Outdated* instead of being silently rebuilt.
 
-## Requirements
+**Status:** feature-complete for the MVP (Phases 1 to 6, through Milestone 6.6, performance and reliability). Documentation is Milestone 6.7; deployment to Streamlit Community Cloud (Milestone 6.8) has not been done yet. See the [development plan](docs/DEVELOPMENT_PLAN.md).
 
-- Python 3.13
+## What it does
 
-## Local setup
+| Page | Capabilities |
+|---|---|
+| **Import** | CSV (UTF-8) and XLSX up to 20 MB, or a synthetic sample. Worksheet and header-row selection, a preview, and CSV column types you can review. Values are preserved exactly: codes such as `007` stay text, `N/A` stays text, and nothing is converted that would change a value. Workbooks are checked for size and integrity before they are read. |
+| **Profiling** | Overview, per-column statistics and charts, stored and *likely* types (for example text that is 90% dates), and the values that do not fit. |
+| **Quality** | Six automatic checks (missing values, duplicate rows, mixed types, inconsistent text, outliers, empty columns), a transparent Quality Score, an issue explorer with review statuses, and custom rules (Required, Unique, Range, Allowed Values, Date, Text). |
+| **Cleaning** | Eleven actions (fill or remove missing values, remove duplicates, trim and change case, replace values, convert types, round, scale, rename and delete columns), each previewed before it is applied. Original is never changed; every change creates a new Cleaned version with restore and reset, and a Quality Impact comparison. |
+| **Analysis** | Filters and sorting, Group By with exact aggregations, calculated columns in an Enriched workspace, trend analysis by period, and six chart types (Bar, Line, Scatter, Histogram, Box, Donut), with saved tables and charts that track their lineage and freshness. |
+| **Export** | Datasets, saved tables, and chart data as CSV or XLSX; chart images as PNG; and a configurable seven-section PDF quality report. Files are complete, never previews, and refused rather than truncated when a format cannot hold them. |
 
-Windows (PowerShell):
+The [user guide](docs/USER_GUIDE.md) describes every page and walks through a complete example with the sample dataset.
+
+## Technology
+
+Python 3.13 · [Streamlit](https://streamlit.io) 1.67 · pandas 3.1 and NumPy 2.5 · Plotly 7.1 · openpyxl · ReportLab (PDF) with python-bidi (right-to-left text) · Kaleido (server-side PNG) · pytest and Ruff · GitHub Actions.
+
+## Architecture
+
+```text
+app.py      entry point: page configuration, navigation, session setup
+views/      the six pages (Streamlit)
+ui/         reusable components, sidebar, design tokens
+state/      the only layer that reads and changes session state (managers)
+core/       pure, Streamlit-independent processing: ingestion, profiling, quality,
+            cleaning, analysis, exporting
+```
+
+- **Layered and testable.** `core/` never imports Streamlit; `state/` managers own all session data; pages only render and call managers. An architecture test enforces the import rules.
+- **Immutable snapshots and versions.** Original is stored once and never changed. Each cleaning step stores a snapshot that shares unchanged columns, so restore and reset are exact and memory is bounded by an estimated budget.
+- **Provenance and freshness.** Quality runs, analysis results, saved tables and charts, and the Enriched workspace record exactly what they were computed from; dependencies are tracked transitively, and a changed input makes dependents *Outdated* with the reasons.
+- **Deferred, snapshot-bound downloads.** Export files are built only when a button is clicked, from the exact snapshot shown, on Streamlit's server thread without touching session state, so a file always matches the identity shown with its button.
+
+Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Getting started
+
+Requirements: **Python 3.13**. Optional: Chrome or Chromium for server-side PNG export (the chart's own PNG button in the browser always works).
+
+**Windows (PowerShell)**
 
 ```powershell
+git clone https://github.com/etay1361/data-quality-studio.git
+cd data-quality-studio
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
-```
-
-macOS / Linux:
-
-```bash
-python3.13 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-```
-
-`requirements.txt` holds the runtime dependencies; `requirements-dev.txt` adds the test and lint tools.
-
-## Run the app
-
-```bash
 streamlit run app.py
 ```
 
-## Importing data
-
-The **Import** page reads one dataset per session:
-
-1. **Choose a source.** Upload a `.csv` or `.xlsx` file of up to 20 MB, or choose the synthetic sample dataset.
-2. **Configure.** For XLSX, select the worksheet. Select the header row: the row that contains the column names. Rows above it are not imported. Expand **File rows as stored** to see the rows with their numbers.
-3. **Preview.** Check the first 10 data rows, the row and column counts, and the column types. For CSV files, **Column types** lets you keep any column as text or convert a numeric-looking column to numbers; a conversion that changes values (for example removing leading zeros) shows examples and must be accepted before importing.
-4. **Confirm.** Nothing is imported until you confirm. Replacing an active dataset needs an extra confirmation and clears all work based on it.
-
-Reading rules:
-
-- CSV files must be UTF-8 encoded (with or without a byte-order mark) and comma-separated. Other encodings are rejected with an explanation rather than guessed.
-- Malformed quoting, and rows with more values than the header row, are reported as errors. Rows with fewer values are completed with empty cells. Each adjustment is listed under **How the file was read**.
-- Blank rows below the header, and columns with neither a header nor values, are skipped and reported. Empty header cells get generated names (`Column 3`), and duplicate names get a number (`price (2)`).
-- Only empty cells are missing values. Text such as `NA`, `N/A`, or `null` is kept as text and reported under **How the file was read**.
-- CSV values are read as the exact text in the file. A column becomes numbers only when nothing changes: no leading zeros (`007`), at most 15 significant digits, and no spaces around the numbers. Otherwise it stays text, so codes such as `007`, `02134`, or `4111111111111111` keep their exact form. Columns of `True`/`False` become booleans. Dates are never converted on import.
-- XLSX cells keep the types stored in the workbook. Text cells such as `007` stay exactly as written; a number cell that only displays leading zeros through its number format holds the plain number.
-- Formulas in XLSX files are read as their last calculated values.
-
-## Profiling
-
-The **Profiling** page summarizes the active dataset. It uses the Cleaned dataset by default; switch to Original to profile the data as imported. Results name the dataset and its version (for example "Cleaned · v1"), and each version is profiled once per session.
-
-- **Overview:** rows, columns, missing cells, exact duplicate rows, and the number of columns of each stored and likely type.
-- **Column overview:** every column with its stored type, likely type, recognition percentage, missing values, and distinct values. Search by name; sort by any column.
-- **Column details:** statistics and a chart that fit the column: numeric statistics with a histogram (Full Range, or a Focused Range between the 1st and 99th percentiles that states how many values lie outside it), a date range with the record count per day, month, or year, an identifier summary (uniqueness and repeats), or the five most frequent values.
-
-Likely types are inferred from the values without changing them. A text column is Likely Numeric or Likely Date when at least 90% of its non-missing values are numbers, or dates in one format (YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, and others). Values that do not match are listed with a reason; the full list is available page by page. Numbers with leading zeros, and code-like text in columns named like identifiers (for example `order_id` holding `ORD-100001`), are treated as identifiers, not measurements. Statistics for inferred columns use the recognized values only and state how many were excluded. Profiling recommends conversions for the Cleaning page but never converts anything itself.
-
-## Quality
-
-The **Quality** page runs six automatic checks when you click **Run Quality Checks**: Missing Values, Duplicate Rows, Mixed Types, Inconsistent Text, Outliers, and Empty Columns. All six are selected by default; Cleaned is checked unless you switch to Original. Quality only reads the data.
-
-- **Quality Score (0–100):** each check scores `100 × (1 − affected ÷ relevant)` in its own unit (cells, rows, values, or columns), and the score is the average of the checks that completed and apply. The page shows which checks it covers and how each was calculated. Review statuses never change it.
-- **Findings** are Issues (definite problems) or Review findings (may be fine, such as statistical outliers or possible misspellings). The Issue Explorer lists every finding with search, filters, and 25 findings per page; each can be inspected with its affected rows.
-- **Review:** mark findings Reviewed or Ignored, one at a time or in confirmed bulk actions. A status stays on later runs only while the finding and the data behind it are unchanged.
-- **Outdated:** when the checked data changes, earlier results are marked Outdated; run the checks again for current results.
-- **Custom rules:** define your own expectations for single columns: Required, Unique, Range, Allowed Values, Date, and Text. Rules run only when you ask (one rule, or all enabled rules), on Original or Cleaned, and report Checked, Passed, Failed, and Not Evaluated values with the failing rows. A rule whose column is missing or unsuitable is marked Invalid with the reason and is never moved to another column; results are marked Outdated after the data or the rule changes. Custom rules never change the Quality Score.
-
-## Sample dataset
-
-[`sample_data/ecommerce_sample.csv`](sample_data/ecommerce_sample.csv) is a synthetic e-commerce dataset: 1,000 rows and 15 columns with documented, intentional data quality issues. See [`sample_data/README.md`](sample_data/README.md). Regenerate it with:
+**macOS / Linux**
 
 ```bash
-python scripts/generate_sample_data.py
+git clone https://github.com/etay1361/data-quality-studio.git
+cd data-quality-studio
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+streamlit run app.py
 ```
+
+Streamlit opens the app at <http://localhost:8501>. Choose **Sample dataset (synthetic)** on the Import page to try it without a file. `requirements.txt` holds the runtime dependencies; `requirements-dev.txt` adds pytest and Ruff.
+
+On Linux, install a Unicode font such as `fonts-dejavu-core` for the PDF report's non-Latin names. Common problems are covered in the [troubleshooting table](docs/USER_GUIDE.md#troubleshooting).
 
 ## Tests and code quality
 
 ```bash
-python -m pytest          # unit and integration tests
+python -m pytest          # unit and integration tests (AppTest page tests included)
 ruff check .              # lint
-ruff format --check .     # formatting check (use `ruff format .` to apply)
+ruff format --check .     # formatting
 ```
 
-The same checks run in GitHub Actions on every push to `main` and on pull requests (`.github/workflows/tests.yml`).
+At Milestone 6.6: **2,452 tests passed** and 2 were skipped (the opt-in browser tests), in about 3.5 minutes locally. GitHub Actions runs the same three checks on every push to `main` and on pull requests.
 
-Real-browser end-to-end tests are opt-in: they start the app on Streamlit's server and drive an installed Chrome or Chromium (through `choreographer`, installed with Kaleido), with real uploads, navigation, and downloads. They take about a minute and are skipped otherwise.
+- **End-to-end tests** (`tests/integration/test_end_to_end.py`) run complete workflows through all six pages with the sample, problematic workbooks, edge cases, and a 50,000-row dataset, and check every export against its source.
+- **Real-browser tests** (opt-in) start the app on Streamlit's server and drive an installed Chrome through real uploads, navigation, and downloads:
 
-```bash
-DQS_BROWSER_TESTS=1 python -m pytest tests/browser
-```
+  ```bash
+  # Linux / macOS
+  DQS_BROWSER_TESTS=1 python -m pytest tests/browser
+  ```
 
-Performance and memory are measured by hand with `python scripts/benchmark.py` (every scenario, each in a fresh process; `--help` lists them). It generates its input files in the system's temporary folder and reports time, process and Chromium memory, and retained data per stage (docs/ARCHITECTURE.md, section 12).
+  ```powershell
+  # Windows (PowerShell)
+  $env:DQS_BROWSER_TESTS = "1"; python -m pytest tests/browser
+  ```
+
+## Performance
+
+Measured locally with `python scripts/benchmark.py` (Windows 11, a 12-core laptop with 16 GiB; timings varied by up to about two times between sessions and are indicative, not guarantees). For the target workload of **100,000 rows × 20 columns**:
+
+| Import | Profiling | All quality checks | Cleaning action | Analysis run | CSV export | XLSX export | PDF report | PNG |
+|---|---|---|---|---|---|---|---|---|
+| 2.0 s | 2.0 s | 2.8 s | under 1 s | under 0.1 s | 1.1 s | 25 s | 3.0 s | 1.7 s |
+
+The application process peaked at 420 MiB, plus about 0.65 GiB for Chromium while a PNG is drawn. After the dataset is replaced, no data stays alive. Full results and method: [ARCHITECTURE.md, section 12](docs/ARCHITECTURE.md#12-performance-and-memory).
+
+## Limits, privacy, and known limitations
+
+- Files up to 20 MB; XLSX worksheets up to 3,000,000 cells; XLSX exports up to 2,000,000 cells (CSV has no export limit). Cleaning history and analysis results have per-session memory budgets.
+- Data lives only in the browser session on the server: no accounts, no database, no persistence between sessions, and no telemetry. Logs never contain cell values or names you typed.
+- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for extreme CSV files, no memory limit across sessions, and performance on Streamlit Community Cloud that is not yet verified.
+
+Full details: [docs/LIMITS_AND_PRIVACY.md](docs/LIMITS_AND_PRIVACY.md).
+
+## Deployment
+
+Designed for Streamlit Community Cloud with `requirements.txt` and `packages.txt` (Chromium and a Unicode font). No secrets are needed. Prerequisites and the verification still required are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Project structure
 
 | Path | Purpose |
 |---|---|
-| `app.py` | Entry point: page configuration, navigation, session setup |
-| `views/` | The six pages: Import, Profiling, Quality, Cleaning, Analysis, Export |
-| `ui/` | Reusable components, sidebar, and design tokens |
-| `state/` | Session and dataset state management |
-| `core/` | Streamlit-independent data processing |
-| `sample_data/` | Synthetic sample dataset and its documentation |
-| `scripts/` | Development tools, such as the sample data generator |
-| `tests/` | Unit and integration tests |
-| `docs/` | Approved product, architecture, design, and development documents |
-| `.streamlit/config.toml` | Dark theme matching the design system, and the 20 MB upload limit |
+| `app.py` | Entry point |
+| `views/`, `ui/`, `state/`, `core/` | Pages, presentation, state managers, processing (see *Architecture*) |
+| `sample_data/` | The synthetic sample dataset and its documented issues |
+| `scripts/` | `generate_sample_data.py` (regenerates the sample) and `benchmark.py` (performance and memory) |
+| `tests/` | Unit, integration, end-to-end, and opt-in browser tests |
+| `docs/` | User guide, limits, deployment, and the approved product, architecture, design, and development documents |
+| `.streamlit/config.toml` | Theme and the 20 MB upload limit |
+| `requirements*.txt`, `packages.txt` | Python and system dependencies |
+
+## License
+
+No license has been chosen yet, so no license is granted to use, copy, or distribute this code.
 
 ## Documentation
 
-- [Product specification](docs/PRODUCT_SPEC.md)
-- [Technical architecture](docs/ARCHITECTURE.md)
-- [Design system](docs/DESIGN_SYSTEM.md)
-- [Development plan](docs/DEVELOPMENT_PLAN.md)
+| Document | For |
+|---|---|
+| [User guide](docs/USER_GUIDE.md) | Using the six pages, an example workflow, troubleshooting |
+| [Limits, privacy, and known limitations](docs/LIMITS_AND_PRIVACY.md) | What the application enforces, how it handles data, what is not done |
+| [Deployment](docs/DEPLOYMENT.md) | Prerequisites and outstanding verification |
+| [Architecture](docs/ARCHITECTURE.md) | Technical design: state, data integrity, analysis, exports, testing, performance |
+| [Product specification](docs/PRODUCT_SPEC.md) | The approved requirements and their implemented behavior |
+| [Design system](docs/DESIGN_SYSTEM.md) | Visual and interaction rules |
+| [Development plan](docs/DEVELOPMENT_PLAN.md) | Phases, milestones, and their verification records |
+| [Sample data](sample_data/README.md) | The sample dataset's columns and intentional issues |

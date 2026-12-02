@@ -150,8 +150,7 @@ def append_step(
     if applied_steps > limits.max_steps:
         raise CleaningLimitError(
             f"The cleaning history already holds {limits.max_steps} steps, the maximum. "
-            "Restore an earlier step or reset to Original to continue; releasing restore "
-            "points frees memory but does not remove steps.",
+            "Restore an earlier step or reset to Original to continue.",
             limit="steps",
             used=applied_steps,
             maximum=limits.max_steps,
@@ -175,8 +174,8 @@ def append_step(
         raise CleaningLimitError(
             f"Applying this step would keep about {_mib(estimate.retained_bytes)} of earlier "
             f"cleaning states, more than the {_mib(limits.max_retained_bytes)} limit. "
-            "Restore an earlier step, reset to Original, or release older restore points "
-            "to make room. (The size is an estimate.)",
+            "Restore an earlier step or reset to Original to make room. (The size is an "
+            "estimate.)",
             limit="retained_bytes",
             used=estimate.retained_bytes,
             maximum=limits.max_retained_bytes,

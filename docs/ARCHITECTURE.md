@@ -58,7 +58,7 @@ The MVP supports one active dataset per Streamlit session and does not use persi
 
 ### Deployment
 
-- Streamlit Community Cloud.
+- Streamlit Community Cloud (prerequisites and the verification still required: [DEPLOYMENT.md](DEPLOYMENT.md)).
 
 Dependencies should be declared explicitly and versioned appropriately.
 
@@ -804,6 +804,13 @@ Suggested responsibilities:
 - Track artifact dependencies.
 - Update artifact freshness.
 - Coordinate dependency-aware deletion.
+
+### `export_manager.py`
+
+- List the exportable datasets and saved artifacts without copying data (never temporary results; the Analysis page's quick export reaches those by key).
+- Check each export before it is offered (format limits, notes), cached per identity.
+- Return deferred download callables bound to the exact snapshot shown, which never read session state: tabular files, saved charts' PNG images, and the PDF report from one consistent snapshot (`report_inputs`).
+- Limit large XLSX and PDF builds to two at a time and log failures without user data (sections 8.6 and 12).
 
 The exact public APIs should be designed incrementally during implementation.
 

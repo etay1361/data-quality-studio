@@ -247,8 +247,10 @@ def test_released_steps_still_count_toward_the_step_limit() -> None:
     limits = HistoryLimits(max_steps=3)
     history = chain(3)
     released = release(history, [history.steps[1].step_id, history.steps[2].step_id])
-    with pytest.raises(CleaningLimitError, match="does not remove steps"):
+    with pytest.raises(CleaningLimitError, match="reset to Original to continue") as error:
         apply(released, AddToAmount(), limits=limits)
+    assert error.value.limit == "steps"  # released steps still count
+    assert "release" not in error.value.message  # only actions the interface offers
 
 
 def test_restoring_frees_steps_for_new_ones() -> None:
@@ -268,7 +270,8 @@ def test_the_memory_limit_uses_the_estimate_of_live_snapshots() -> None:
     assert error.value.limit == "retained_bytes"
     assert error.value.used >= 2 * one_column
     assert error.value.maximum == one_column + 512
-    assert "release older restore points" in error.value.message
+    assert "Restore an earlier step or reset to Original to make room" in error.value.message
+    assert "release" not in error.value.message  # only actions the interface offers
     assert len(history.steps) == 3
     roomy = HistoryLimits(max_retained_bytes=3 * one_column)
     assert len(apply(history, AddToAmount(), limits=roomy).steps) == 4
