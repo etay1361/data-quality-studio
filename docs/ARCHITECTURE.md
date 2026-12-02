@@ -200,6 +200,20 @@ Custom rules follow the same layering. Their contracts are in `core/common/rule_
 
 `core/ingestion/column_types.py` decides how CSV columns are typed on import. It reuses the number definitions of the Profiling classifier (`core/profiling/semantic_types.py`) rather than a separate set of rules, so Import and Profiling agree on what a number, a leading zero, and a too-long digit string are. Ingestion may import from profiling; profiling imports only `schema_detection` from ingestion, so there is no cycle. The user's type choices are part of the import options and are recorded in the dataset metadata; choosing types creates no dataset version.
 
+### XLSX Resource Safety (Milestone 6.6)
+
+`core/ingestion/xlsx_guard.py` checks a workbook before openpyxl reads it, because a file within the 20 MB upload limit can expand to hundreds of megabytes of XML (realistic worksheet XML compresses about 13 times, measured; crafted files far more) and openpyxl and pandas hold every cell, and the whole shared-strings table, in memory.
+
+- `check_archive` runs first, in `list_worksheets`, before any openpyxl call: the archive opens and no member is encrypted; at most 2,000 members; every member's declared size at most 512 MiB and their total at most 1 GiB; and each part openpyxl loads up front (content types, relationships, the workbook, styles, theme, shared strings) is decompressed in a stream that stops at its own limit (64 MiB, or 256 MiB and 3,000,000 entries for the shared strings), so actual sizes are checked, not only declared ones.
+- `scan_worksheet` runs in `load_source`, before pandas reads the chosen worksheet: its XML is streamed (at most 512 MiB actually read) through expat with handlers only, and the scan stops as soon as the effective grid (last row × last column with a value, from the cells' own references, never the worksheet's declared dimension) exceeds 3,000,000 cells. It also counts formula cells without a cached result per row, from the XML: a cell with a formula and no `<v>` value (a cached empty string, zero, False, or error value has one).
+- XML with a document type declaration is refused (Office never writes one): before the root element, only the XML declaration, processing instructions, comments, and whitespace are accepted, and the expat scan refuses a declaration anywhere. Malformed XML or a damaged archive is refused as unreadable. The scan's memory is bounded by its stream buffers (measured: about 9 MiB at most, flat from 9 to 37 MiB of XML).
+- The limits (`XlsxLimits`) follow the measurements: 3,000,000 cells is the XLSX import limit approved in Milestone 6.6 (D1); a workbook of 2.77 million cells (15 MiB) imported locally with a peak of 0.4 to 0.5 GiB of process memory (section 12). The part limits are far above what a 20 MB workbook within the cell limit needs and exist to stop the expansion of crafted files. The scan costs about 10 seconds at the cell limit (about a third of the time openpyxl takes to read the same worksheet) and is negligible for small workbooks; its result is cached with the loaded file, so reruns of the Import page do not repeat it.
+- The count of formula cells without a result is scoped to the imported rows (`WorksheetScan.uncached_formulas_from(header_row)`) and carried as `ParsedDataset.uncached_formula_cells`; the Import page warns in the preview and repeats it at confirmation. Cached values are imported unchanged; formulas are never calculated or converted to text.
+
+### Failure Diagnostics (Milestone 6.6)
+
+Unexpected failures are logged with `core/common/diagnostics.log_failure`: the exception types along their causes and the code locations they passed (file, line, function), never an exception's message, which can quote cell values, file contents, or names the user typed. Log messages carry identifiers and fixed text only (an export's kind and ID, never its name; a cleaning operation's type, never its settings). Deferred download builders raise a plain `ExportError` without the original exception (`from None`), because Streamlit logs a failed deferred download with its message. No process-wide cache keeps user values: the date-parsing cache of a conversion lives only for that conversion.
+
 ### Sample Data
 
 - `scripts/generate_sample_data.py` deterministically generates `sample_data/ecommerce_sample.csv`.
@@ -681,6 +695,7 @@ Historical charts must remain viewable even when upstream data changes.
 - Exports contain the full selected data, not the displayed preview.
 - Exports of Outdated artifacts carry a visible warning.
 - Deferred downloads (Milestone 6.1): `state/export_manager.py` lists the exportable items (no data copied), checks an export before it is offered (`check`: `tabular_export.preflight`, cached per identity and format under a dataset-scoped key), and returns the download button's callable (`downloader`). The callable holds only the stored immutable snapshot (`dataset_manager.get_dataset` frames, `workspace_manager.stored_data`), the file name, and the format, and calls `tabular_export.build`; it never reads or changes session state, so it is safe on Streamlit's server thread, and repeated or concurrent clicks build identical files. `tabular_export.preflight` counts with the same classifier the writers use (`_xlsx_value`; typed columns counted at once), so a file's notes always match the notes shown before it.
+- Chart image reliability (Milestone 6.6): a request waits at most `LOCK_WAIT_SECONDS` (30 s) for the browser and a drawing takes at most `TIMEOUT_SECONDS` (30 s, previously 90 s); either failure, or any error while drawing, is logged with its duration and wait (never the chart's content), the lock is released, Kaleido closes its browser, and the download fails with a plain message. Timings of every drawing are logged at INFO.
 - Chart images (Milestone 6.2): `core/exporting/chart_export.py` draws a Plotly figure as a PNG with Kaleido (`to_png`) after `png_status` has found Kaleido and a browser (once per process). Each image starts and closes its own headless browser under a lock, so at most one runs (about 175 MiB measured locally) and nothing is retained between images; the page uses the plotly.js bundled with the installed Plotly and no MathJax, so nothing is downloaded. `export_manager.png_check` and `png_downloader` read a saved chart's settings, details, and stored chart data (never recomputed); the page passes `ui.visualizations.export_figure` (the same figure as on the Analysis page, laid out for a file), so the state layer never imports the UI. The download callable holds only that snapshot.
 - PDF quality report (Milestone 6.3): `core/common/report_types.py` defines the seven `ReportSection`s. `state/export_manager.report_inputs` takes one consistent snapshot on the script thread (`ReportInputs`: the stored Original and Cleaned frames, not copied; the latest quality run of each source with its freshness and review statuses; every rule with its validity and latest runs; the cleaning history); `report_check` gives the file name, refusals, and notes; `report_downloader` returns the deferred callable, which only reads that snapshot. `core/exporting/pdf_report.build_report` is pure: it recomputes the profile (`profile_dataset`) and the Original/Cleaned counts (`core.cleaning.impact`) from the snapshot and lays the report out with ReportLab Platypus (A4, repeated table headers, a numbered canvas for "Page n of N"). `core/exporting/report_text.py` registers a system TrueType font at run time (never bundled; DejaVu Sans first, found in the usual folders or anywhere under `/usr/share/fonts`, then Arial, Liberation Sans, Segoe UI, else ReportLab's Bitstream Vera) and marks, never drops, what cannot be printed (`Printable`). Text stays in reading order in the report's content; `bidi_paragraph` (a ReportLab `Paragraph`) draws it in display order: python-bidi resolves the embedding levels of the whole paragraph (UAX #9 X1 to I2, read from its documented debug output, one level per UTF-8 byte), and after ReportLab has wrapped the paragraph, each line is reordered (L1, L2) and mirrored (L4) only while it is drawn, so wrapping, measuring, and splitting across pages keep the logical text. L3 is not applied: ReportLab does not position marks and Hebrew fonts draw a zero-width point onto the following glyph, so points stay just before their letters in display order. Single-line text (bar labels, the page header) uses `visual`.
 - Export Center (Milestone 6.4): `views/export_page.py` groups `export_manager.list_exports` by kind into four sections and reuses `analysis_outputs.render_downloads` (CSV/XLSX), the PNG and PDF buttons, and their checks unchanged; each section checks and registers downloads for its chosen item only. `ExportItem.artifact_name` is a saved artifact's own name (the page's title for a saved chart); `export_manager.report_contents` says what each report section will contain, from the same `ReportInputs` snapshot as the PDF.
@@ -837,6 +852,30 @@ Guidelines:
 
 Performance optimization must not compromise data correctness or reversibility.
 
+### Measured (Milestone 6.6)
+
+`scripts/benchmark.py` (run by hand; no new dependency) runs the whole workflow (import, profiling, quality checks and three rules, cleaning with a restore, Enriched data, filters, Group By, trend, chart, and CSV, XLSX, PNG, and PDF exports, then replacing the dataset) in a fresh process per scenario. It records the time and the operating system's resident memory (RSS) of the process during and after each stage, the RSS of its child processes (Chromium), the application's own estimates of retained data, and, after the replacement, the pandas and NumPy data still alive. Refusals (an export over a limit) are recorded, never bypassed.
+
+Measured locally (Windows 11, Python 3.13, a 12-core laptop with 16 GiB). Timings varied between sessions by a factor of up to about two for unchanged code (the machine's power and thermal state), so they are indicative; the faster session is quoted. For the target workload, 100,000 rows × 20 columns (13 MiB CSV):
+
+| Stage | Time | Target (D4) |
+|---|---|---|
+| CSV import | 2.0 s | 5 s |
+| Profiling | 2.0 s | 5 s |
+| All quality checks | 2.8 s | 20 s |
+| Each cleaning action | 0.7 to 0.8 s | 5 s |
+| Each analysis run | under 0.1 s | 3 s |
+| CSV export | 1.1 s | 5 s |
+| XLSX export (2,000,000 cells) | 25 s | 60 s |
+| PDF report (all sections) | 3.0 s | 15 s |
+| PNG image | 1.7 s | 5 s |
+
+- Memory, 100,000 × 20: the process peaked at 420 MiB (during the import); about 70 MiB of retained data (datasets 44 MiB, cleaning history 2 MiB, analysis 26 MiB). Chromium's process tree, only while a PNG is drawn, peaked at 627 to 647 MiB (820 MiB once, under load), so the whole peak stays near 1.1 GiB, below the provisional 1.5 GiB threshold. A CSV close to 20 MB (136,350 × 20) peaked at 0.5 GiB.
+- After the dataset is replaced, RSS stays 29 to 67% above the starting baseline, but the live pandas and NumPy data is 0.0 MiB in every scenario: memory kept by the allocator for reuse, not data retained by the application (the provisional 15% threshold is therefore not a leak criterion).
+- XLSX import: a workbook of 2.77 million cells (15 MiB) imports with a peak of 0.4 GiB in 35 s plus about 10 s for the guard's scan (twice that in a slower session). A 19.5 MB workbook of 3.7 million cells is refused by the guard (3,000,000-cell limit) after scanning about 3 million of its cells (28 s in the slower session, peak 0.2 GiB); before the guard, its import ran (peak 0.5 GiB) and took hours in a session that was suspended overnight, so its time is not comparable.
+- Concurrent exports (4 XLSX and 2 PDF of 100,000 × 20, and a PNG, at once): before the limit on large builds, the process rose by 430 MiB (peak 673 MiB) and took 266 s; with at most two XLSX or PDF builds at a time (`export_manager.HEAVY_EXPORTS`, waiting at most 120 s), it rose by 197 MiB (peak 440 MiB) and took 101 s, every export succeeding.
+- Not measured here: Streamlit Community Cloud (its memory limit and speed are verified in Milestone 6.8), and many simultaneous sessions (budgets are per session; there is no process-wide budget).
+
 ## 13. Testing Architecture
 
 Use pytest.
@@ -875,7 +914,7 @@ Test workflows involving state and multiple modules, including:
 
 ### Performance Tests
 
-Benchmark representative workloads and detect significant regressions where practical.
+Benchmark representative workloads and detect significant regressions where practical. `scripts/benchmark.py` is run by hand (section 12); the test suite checks the bounds that matter for safety (the XLSX guard's limits and its bounded memory, the PNG lock and timeouts, the limit on large builds) rather than timings, which vary between machines.
 
 ### CI
 

@@ -23,6 +23,7 @@ import streamlit as st
 from core.analysis.trends import trend_problems
 from core.common.analysis_types import InputChoice, SourceRef, WorkArea
 from core.common.data_types import ColumnKind
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.filter_types import ColumnInfo
 from core.common.trend_types import MAX_WINDOW, Period, TrendConfig
@@ -204,8 +205,8 @@ def _render_actions(store, selected: SourceRef, base: str, config: TrendConfig |
             f"{components.literal(str(error))}",
             icon=":material/error:",
         )
-    except Exception:  # an unexpected failure must not crash the page or change state
-        logger.exception("Trend Analysis run failed on %s", selected)
+    except Exception as error:  # an unexpected failure must not crash the page
+        log_failure(logger, "Trend Analysis run failed on %s", selected, error=error)
         st.error(
             "The trend was not run because of an unexpected error. The previous result and "
             "the settings are kept.",

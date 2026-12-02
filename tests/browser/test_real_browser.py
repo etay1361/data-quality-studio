@@ -25,6 +25,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Final
 
 import openpyxl
 import pandas as pd
@@ -40,6 +41,7 @@ from state import cleaning_manager, dataset_manager, quality_manager, session_ma
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "sample_data" / "ecommerce_sample.csv"
 ENABLED = os.environ.get("DQS_BROWSER_TESTS") == "1"
+PNG_SECONDS: Final = chart_export.LOCK_WAIT_SECONDS + chart_export.TIMEOUT_SECONDS + 30
 
 pytestmark = pytest.mark.skipif(
     not ENABLED or not chart_export.png_status().available,
@@ -56,12 +58,18 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
+START_SECONDS: Final = 120  # a cold start imports pandas, Plotly, and Streamlit
+
+
 @pytest.fixture
 def server(tmp_path_factory):
-    """The application on Streamlit's server; its log is kept for failure reports."""
+    """The application on Streamlit's server (this computer only). Its log is kept for
+    failure reports; a server that exits or does not answer in time fails the test with
+    its exit code and log, and it is always stopped (killed if it does not stop)."""
     port = free_port()
     log = tmp_path_factory.mktemp("server") / "streamlit.log"
     output = log.open("wb")
+    started = time.monotonic()
     process = subprocess.Popen(
         [
             sys.executable,
@@ -82,19 +90,36 @@ def server(tmp_path_factory):
     os.environ["DQS_BROWSER_SERVER_LOG"] = str(log)
     url = f"http://127.0.0.1:{port}"
     try:
-        for _ in range(120):
+        while True:
+            if process.poll() is not None:
+                raise RuntimeError(
+                    f"The Streamlit server exited with code {process.returncode} before it "
+                    f"answered.\n{_tail(log)}"
+                )
             try:
-                urllib.request.urlopen(f"{url}/_stcore/health", timeout=1).close()
+                urllib.request.urlopen(f"{url}/_stcore/health", timeout=2).close()
                 break
             except OSError:
+                if time.monotonic() - started > START_SECONDS:
+                    raise RuntimeError(
+                        f"The Streamlit server did not answer within {START_SECONDS} s "
+                        f"(still running: {process.poll() is None}).\n{_tail(log)}"
+                    ) from None
                 time.sleep(0.5)
-        else:
-            raise RuntimeError("The Streamlit server did not start.")
         yield url
     finally:
         process.terminate()
-        process.wait(timeout=20)
+        try:
+            process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=20)
         output.close()
+
+
+def _tail(log: Path) -> str:
+    text = log.read_text(errors="replace") if log.is_file() else ""
+    return f"Server log (last 3,000 characters):\n{text[-3000:] or '(empty)'}"
 
 
 class Page:
@@ -103,6 +128,7 @@ class Page:
     def __init__(self, tab, downloads: Path) -> None:
         self.tab = tab
         self.downloads = downloads
+        self.events: list[str] = []  # the browser's download events since the last click
 
     async def js(self, expression: str):
         response = await self.tab.send_command(
@@ -116,7 +142,8 @@ class Page:
 
     async def text(self) -> str:
         return await self.js(
-            "(document.querySelector('[data-testid=\"stMain\"]') || document.body).innerText"
+            "(document.querySelector('[data-testid=\"stMain\"]') || document.body"
+            " || {innerText: ''}).innerText"  # nothing yet while the page loads
         )
 
     async def idle(self) -> None:
@@ -240,13 +267,22 @@ class Page:
         assert "error" not in response, response
         await self.idle()
 
-    async def download(self, button_label: str, file_name: str, *, within: str | None = None):
-        """Click a download button and wait for the browser to save the file."""
+    async def download(
+        self,
+        button_label: str,
+        file_name: str,
+        *,
+        within: str | None = None,
+        seconds: float = 60,
+    ):
+        """Click a download button and wait for the browser to save the file, at most
+        ``seconds`` (a server-side PNG: the browser queue and drawing, PNG_SECONDS)."""
         target = self.downloads / file_name
         if target.exists():
             target.unlink()
+        self.events.clear()
         await self.button(button_label, within=within)
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             partial = list(self.downloads.glob("*.crdownload"))
             if target.exists() and not partial and target.stat().st_size > 0:
@@ -254,13 +290,13 @@ class Page:
             await asyncio.sleep(0.2)
         found = sorted(p.name for p in self.downloads.iterdir())
         alerts = await self.js(
-            '[...document.querySelectorAll(\'[data-testid="stToast"], [role="alert"]\')]'
-            ".map(e => e.innerText.trim()).join(' | ')"
+            '[...document.querySelectorAll(\'[data-testid="stToast"], [role="alert"],'
+            " [data-testid=\"stException\"]')].map(e => e.innerText.trim()).join(' | ')"
         )
         log = Path(os.environ.get("DQS_BROWSER_SERVER_LOG", ""))
-        tail = log.read_text(errors="replace")[-3000:] if log.is_file() else ""
         raise AssertionError(
-            f"{file_name} was not downloaded; found {found}\nAlerts: {alerts}\nServer log:\n{tail}"
+            f"{file_name} was not downloaded within {seconds:.0f} s; found {found}\n"
+            f"Browser download events: {self.events or 'none'}\nAlerts: {alerts}\n{_tail(log)}"
         )
 
 
@@ -287,8 +323,18 @@ async def with_browser(downloads: Path, url: str, journey) -> None:
             "Emulation.setDeviceMetricsOverride",
             {"width": 1440, "height": 1100, "deviceScaleFactor": 1, "mobile": False},
         )
-        await tab.send_command("Page.navigate", {"url": url})
         page = Page(tab, downloads)
+
+        async def record(event) -> None:
+            params = event.get("params", {})
+            page.events.append(
+                f"{event.get('method', '?').split('.')[-1]}:"
+                f"{params.get('suggestedFilename') or params.get('state', '')}"
+            )
+
+        for method in ("Browser.downloadWillBegin", "Browser.downloadProgress"):
+            browser.subscribe(method, record)
+        await tab.send_command("Page.navigate", {"url": url})
         await page.wait_for("Import", "Upload a CSV or XLSX file")
         await journey(page)
     finally:
@@ -386,7 +432,9 @@ def test_sample_journey_through_all_six_pages_with_real_downloads(server, tmp_pa
         data = await page.download("Download CSV", "Orders_chart_chart_data.csv", within=charts)
         chart_data = pd.read_csv(io.BytesIO(data), encoding="utf-8-sig")
         assert int(chart_data.iloc[:, -1].sum()) == len(cleaned)  # every row counted once
-        data = await page.download("Download PNG", "Orders_chart.png", within=charts)
+        data = await page.download(
+            "Download PNG", "Orders_chart.png", within=charts, seconds=PNG_SECONDS
+        )
         assert png_size(data) == (chart_export.WIDTH * 2, chart_export.HEIGHT * 2)
         report = "Data quality report"
         data = await page.download(
@@ -401,7 +449,9 @@ def test_sample_journey_through_all_six_pages_with_real_downloads(server, tmp_pa
         await page.wait_for("1,000 rows × 15 columns")
         await page.navigate("Export")
         await page.wait_for("This item is Outdated.", "Cleaned changed from v2 to v3.")
-        data = await page.download("Download PNG", "Orders_chart_Outdated.png", within=charts)
+        data = await page.download(
+            "Download PNG", "Orders_chart_Outdated.png", within=charts, seconds=PNG_SECONDS
+        )
         assert png_size(data) == (chart_export.WIDTH * 2, chart_export.HEIGHT * 2)
         data = await page.download(
             "Download CSV", "Orders_chart_chart_data_Outdated.csv", within=charts

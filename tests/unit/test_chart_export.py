@@ -133,3 +133,55 @@ def test_one_image_is_drawn_at_a_time(monkeypatch) -> None:
     for thread in threads:
         thread.join()
     assert running["most"] == 1  # one browser at a time, however many clicks
+
+
+# --- Reliability (Milestone 6.6) -------------------------------------------------------
+
+
+def test_a_request_waits_a_bounded_time_for_the_browser(monkeypatch) -> None:
+    import kaleido
+
+    monkeypatch.setattr(chart_export, "png_status", lambda: chart_export.PngStatus(True))
+    monkeypatch.setattr(chart_export, "LOCK_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(kaleido, "calc_fig_sync", lambda *_a, **_k: pytest.fail("not drawn"))
+    assert chart_export._LOCK.acquire(timeout=5)  # another image is being drawn
+    try:
+        started = time.monotonic()
+        with pytest.raises(ExportError, match="busy drawing other chart images"):
+            chart_export.to_png({"data": [], "layout": {}})
+        assert time.monotonic() - started < 2
+    finally:
+        chart_export._LOCK.release()
+
+
+def test_a_failed_drawing_frees_the_browser_and_logs_no_data(monkeypatch, caplog) -> None:
+    import kaleido
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("chart data: Jane Doe 4111")
+
+    monkeypatch.setattr(chart_export, "png_status", lambda: chart_export.PngStatus(True))
+    monkeypatch.setattr(kaleido, "calc_fig_sync", broken)
+    with pytest.raises(ExportError, match="could not be drawn on the server") as raised:
+        chart_export.to_png({"data": [], "layout": {}})
+    assert raised.value.__cause__ is None  # nothing of the original message travels on
+    assert chart_export._LOCK.acquire(blocking=False)  # released for the next request
+    chart_export._LOCK.release()
+    assert "PNG export failed after" in caplog.text and "RuntimeError at" in caplog.text
+    assert "Jane" not in caplog.text
+
+
+def test_the_limits_are_bounded() -> None:
+    assert chart_export.TIMEOUT_SECONDS == 30 and chart_export.LOCK_WAIT_SECONDS == 30
+
+
+@requires_browser
+def test_a_drawing_that_times_out_closes_its_browser(data: pd.DataFrame, monkeypatch) -> None:
+    config = CONFIGS["bar"]
+    outcome = chart_data(data, config)
+    figure = export_figure(config, outcome.data, outcome.details)
+    monkeypatch.setattr(chart_export, "TIMEOUT_SECONDS", 0.05)  # far too short to draw
+    with pytest.raises(ExportError, match="could not be drawn"):
+        chart_export.to_png(figure)
+    monkeypatch.setattr(chart_export, "TIMEOUT_SECONDS", 30)
+    assert chart_export.to_png(figure).startswith(b"\x89PNG")  # nothing left held

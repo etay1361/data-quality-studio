@@ -24,6 +24,7 @@ import streamlit as st
 from core.analysis.aggregations import config_problems
 from core.common.aggregation_types import GroupConfig
 from core.common.analysis_types import InputChoice, SourceRef, WorkArea
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.filter_types import ColumnInfo
 from state import export_manager, session_manager, workspace_manager
@@ -160,8 +161,8 @@ def _render_actions(store, selected: SourceRef, base: str, config: GroupConfig |
             f"{components.literal(str(error))}",
             icon=":material/error:",
         )
-    except Exception:  # an unexpected failure must not crash the page or change state
-        logger.exception("Group By run failed on %s", selected)
+    except Exception as error:  # an unexpected failure must not crash the page
+        log_failure(logger, "Group By run failed on %s", selected, error=error)
         st.error(
             "Group By was not run because of an unexpected error. The previous result and "
             "the settings are kept.",

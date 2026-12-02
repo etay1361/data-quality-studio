@@ -33,7 +33,9 @@ button is clicked. The PDF bytes are not kept by the application.
 """
 
 import logging
-from collections.abc import Callable, Mapping
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import PurePath
@@ -50,6 +52,7 @@ from core.common.analysis_types import (
 )
 from core.common.chart_types import ChartConfig
 from core.common.data_types import DatasetSource
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisSourceError, ExportError
 from core.common.quality_types import Freshness
 from core.common.report_types import ReportSection
@@ -78,6 +81,26 @@ OUTDATED_SUFFIX: Final = " (Outdated)"
 
 logger = logging.getLogger(__name__)
 
+# Large files built at the same time (Milestone 6.6, D6). XLSX workbooks and PDF reports
+# are built in memory and CPU-bound, so building more at once only adds memory (measured:
+# 4 XLSX and 2 PDF of 100,000 × 20 at once raised the process by about 430 MiB, and took
+# no less time). Further requests wait their turn, at most HEAVY_WAIT_SECONDS.
+HEAVY_EXPORTS: Final = 2
+HEAVY_WAIT_SECONDS: Final = 120
+_HEAVY = threading.BoundedSemaphore(HEAVY_EXPORTS)
+
+
+@contextmanager
+def _heavy_build(what: str) -> Iterator[None]:
+    """One of the HEAVY_EXPORTS large builds allowed at a time."""
+    if not _HEAVY.acquire(timeout=HEAVY_WAIT_SECONDS):
+        logger.warning("Export: no slot for %s after %d s; refused", what, HEAVY_WAIT_SECONDS)
+        raise ExportError("The server is busy preparing other large files. Try again shortly.")
+    try:
+        yield
+    finally:
+        _HEAVY.release()
+
 
 @dataclass(frozen=True)
 class ExportItem:
@@ -103,6 +126,11 @@ class _Target:
     data: pd.DataFrame  # the stored, immutable snapshot: only read
     file_name: str
     sheet_name: str
+
+
+def _loggable(token: str) -> str:
+    """An export's identity for logs: its kind and ID, never a name the user chose."""
+    return ":".join(token.split(":")[:2])
 
 
 def result_key(area: WorkArea) -> str:
@@ -302,9 +330,11 @@ def png_downloader(store, key: str, render: Render) -> Callable[[], bytes]:
     def build() -> bytes:
         try:
             return chart_export.to_png(render(settings, data, details))
-        except Exception:
-            logger.exception("Generating the PNG download of %s failed", token)
-            raise
+        except Exception as error:
+            log_failure(
+                logger, "Generating the PNG download of %s failed", _loggable(token), error=error
+            )
+            raise ExportError("The chart image could not be generated.") from None
 
     return build
 
@@ -326,10 +356,19 @@ def downloader(
 
     def build() -> bytes:
         try:
-            return tabular_export.build(data, name, fmt, sheet_name=sheet)
-        except Exception:
-            logger.exception("Generating the %s download of %s failed", fmt, token)
-            raise
+            if fmt != "xlsx":  # CSV is cheap: never queued
+                return tabular_export.build(data, name, fmt, sheet_name=sheet)
+            with _heavy_build("an XLSX file"):
+                return tabular_export.build(data, name, fmt, sheet_name=sheet)
+        except Exception as error:
+            log_failure(
+                logger,
+                "Generating the %s download of %s failed",
+                fmt,
+                _loggable(token),
+                error=error,
+            )
+            raise ExportError("The file could not be generated.") from None
 
     return build
 
@@ -461,10 +500,13 @@ def report_downloader(inputs: ReportInputs, sections) -> Callable[[], bytes]:
 
     def build() -> bytes:
         try:
-            return build_report(inputs, chosen)
-        except Exception:
-            logger.exception("Generating the PDF report of %s failed", inputs.dataset_id)
-            raise
+            with _heavy_build("a PDF report"):
+                return build_report(inputs, chosen)
+        except Exception as error:
+            log_failure(
+                logger, "Generating the PDF report of %s failed", inputs.dataset_id, error=error
+            )
+            raise ExportError("The report could not be generated.") from None
 
     return build
 

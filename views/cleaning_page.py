@@ -31,6 +31,7 @@ import streamlit as st
 
 from core.common.cleaning_types import CleaningOperation, CleaningPreview
 from core.common.data_types import DatasetSource
+from core.common.diagnostics import log_failure
 from core.common.exceptions import (
     CleaningError,
     CleaningLimitError,
@@ -169,9 +170,10 @@ def _preview(operation: CleaningOperation) -> None:
         cleaning_manager.discard_preview(store)
         st.error(components.literal(str(exc)), icon=":material/error:")
         return
-    except Exception:  # an unexpected failure must not crash the page
+    except Exception as error:  # an unexpected failure must not crash the page
         cleaning_manager.discard_preview(store)
-        logger.exception("Cleaning preview failed for %s", operation.describe())
+        # The operation's type only: its description can hold values the user typed.
+        log_failure(logger, "Cleaning preview failed for %s", operation.operation_type, error=error)
         st.error(
             "The preview failed because of an unexpected error. The data was not changed.",
             icon=":material/error:",

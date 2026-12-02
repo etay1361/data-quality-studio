@@ -245,7 +245,8 @@ def test_an_unexpected_run_failure_is_shown_and_keeps_the_result(
     assert workspace_manager.get_result(page.session_state, WorkArea.FILTERS).result_id == result_id
     assert metrics(page)["Result rows"] == "2"  # the previous result ("Paris") is kept
     assert widget(page, "text_input", f"{prefix}.value").value == "Rome"  # the draft too
-    assert "Filters & Sorting run failed" in caplog.text and "boom" in caplog.text  # logged
+    assert "Filters & Sorting run failed" in caplog.text  # logged with its type and place,
+    assert "builtins.RuntimeError at" in caplog.text and "boom" not in caplog.text  # no message
 
 
 def test_an_unexpected_save_failure_is_shown_and_saves_nothing(

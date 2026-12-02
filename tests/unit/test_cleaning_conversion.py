@@ -390,3 +390,27 @@ def test_durations_and_unsupported_values() -> None:
     assert converted(objects(timedelta(minutes=1)), "text").tolist() == ["0 days 00:01:00"]
     assert converted(objects(2.0**60), "text").tolist() == ["1.152921504606847e+18"]
     assert converted(objects(123.0), "text").tolist() == ["123"]
+
+
+# --- No user values kept by the process (Milestone 6.6) ------------------------------
+
+
+def test_dates_are_parsed_once_per_conversion_and_never_kept(monkeypatch) -> None:
+    from core.cleaning import conversion
+
+    assert not hasattr(conversion._parse_date, "cache_info")  # no process-wide cache
+    calls: list[str] = []
+    real = conversion._parse_date
+
+    def counting(text, code):
+        calls.append(text)
+        return real(text, code)
+
+    monkeypatch.setattr(conversion, "_parse_date", counting)
+    column = pd.Series(["2024-01-05", "2024-01-05", "2024-01-06"] * 100, dtype=object)
+    frame = pd.DataFrame({"day": column})
+    ConvertType(("day",), "datetime", date_format="%Y-%m-%d").apply(frame)
+    assert sorted(set(calls)) == ["2024-01-05", "2024-01-06"] and len(calls) == 2
+    calls.clear()
+    ConvertType(("day",), "datetime", date_format="%Y-%m-%d").apply(frame)
+    assert len(calls) == 2  # a new conversion starts with an empty cache

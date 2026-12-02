@@ -47,6 +47,7 @@ from core.cleaning.impact_checks import (
     rule_key,
 )
 from core.common.data_types import DatasetSource
+from core.common.diagnostics import log_failure
 from core.common.impact_types import QualityDimension, RuleCheck
 from core.common.quality_types import SourceIdentity
 from core.common.rule_types import QualityRule
@@ -85,8 +86,10 @@ def render(store: Any, cleaned: dataset_manager.SourceData) -> None:
     dimension = QualityDimension(dimension or QualityDimension.OVERVIEW)
     try:
         _render_dimension(store, dimension, original, cleaned, key)
-    except Exception:  # an unexpected failure must not break the Cleaning page
-        logger.exception("Quality impact (%s) failed for %s", dimension, cleaned.label)
+    except Exception as error:  # an unexpected failure must not break the Cleaning page
+        log_failure(
+            logger, "Quality impact (%s) failed for %s", dimension, cleaned.label, error=error
+        )
         st.error(
             "The quality impact could not be computed because of an unexpected error. "
             "The data was not changed.",

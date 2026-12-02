@@ -27,6 +27,7 @@ import pandas as pd
 import streamlit as st
 
 from core.common.data_types import ColumnTypePlan, DatasetSource, FileType, ImportType
+from core.common.diagnostics import log_failure
 from core.common.exceptions import FileReadError, ReplacementNotConfirmedError, StudioError
 from core.ingestion.file_reader import (
     MAX_FILE_SIZE_MB,
@@ -220,8 +221,8 @@ def _render_sample_source() -> _Selection | None:
         )
     try:
         content = SAMPLE_PATH.read_bytes()
-    except OSError:
-        logger.exception("Sample dataset could not be read from %s", SAMPLE_PATH)
+    except OSError as error:
+        log_failure(logger, "Sample dataset could not be read from %s", SAMPLE_PATH, error=error)
         st.error(
             "The sample dataset file is missing from this installation. "
             "Regenerate it with scripts/generate_sample_data.py.",
@@ -469,6 +470,9 @@ def _render_preview(parsed: ParsedDataset) -> None:
         border=True,
     )
 
+    if parsed.uncached_formula_cells:
+        st.warning(formula_warning(parsed), icon=":material/functions:")
+
     if parsed.notices:
         st.info(
             "**How the file was read**\n\n" + "\n".join(f"- {notice}" for notice in parsed.notices),
@@ -492,6 +496,20 @@ def _render_preview(parsed: ParsedDataset) -> None:
             "when no value changes, or as chosen under Column types; other conversions "
             "are Cleaning operations."
         )
+
+
+def formula_warning(parsed: ParsedDataset) -> str:
+    """The warning for formula cells without a saved result (Milestone 6.6)."""
+    count = parsed.uncached_formula_cells
+    cells = f"{count:,} formula {'cell has' if count == 1 else 'cells have'}"
+    return (
+        f"**{cells} no saved result** in this worksheet (row "
+        f"{parsed.options.header_row} and below) and will be imported as empty cells. "
+        "A workbook is read with the values its formulas had when it was last calculated, "
+        "and this one was probably written by a program that does not calculate them. "
+        "To keep their values, open the workbook in Excel or LibreOffice, let it "
+        "recalculate, save it, and upload it again."
+    )
 
 
 # --- Step 4: confirmation ------------------------------------------------------------
@@ -526,6 +544,12 @@ def _render_confirmation(
         )
         confirmed = st.checkbox("Replace the active dataset", key=confirm_key) and confirmed
 
+    if parsed.uncached_formula_cells:
+        st.caption(
+            f"{parsed.uncached_formula_cells:,} formula "
+            f"{'cell' if parsed.uncached_formula_cells == 1 else 'cells'} without a saved "
+            "result will be empty, as described above."
+        )
     st.button(
         "Import dataset" if active is None else "Replace and import",
         type="primary",
@@ -727,7 +751,7 @@ def _cached(slot: str, key: Any, compute: Callable[[], Any]) -> Any:
         except StudioError as error:
             value = error
         except Exception as error:  # an unexpected failure must not crash the page
-            logger.exception("Unexpected error while reading an import file")
+            log_failure(logger, "Unexpected error while reading an import file", error=error)
             value = FileReadError(
                 "The file could not be read because of an unexpected error. "
                 "Check that it is a valid CSV or XLSX file."

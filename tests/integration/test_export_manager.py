@@ -191,9 +191,11 @@ def test_failures_inside_a_builder_are_logged_and_raised(store, monkeypatch, cap
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(tabular_export, "build", broken)
-    with pytest.raises(RuntimeError, match="disk full"):
+    with pytest.raises(ExportError, match="The file could not be generated.") as raised:
         build()  # Streamlit reports "Failed to generate file for download"
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__  # nothing quoted
     assert "Generating the csv download of original" in caplog.text
+    assert "builtins.RuntimeError at" in caplog.text and "disk full" not in caplog.text
 
 
 def test_deletion_and_replacement_remove_items_and_cached_checks(store) -> None:
@@ -228,3 +230,52 @@ def test_quick_export_reaches_temporary_results_only_through_their_key(store) ->
     assert export_manager.check(
         store, key, "csv", file_name="Filtered Cleaned · v1"
     ).preflight.file_name == ("Filtered_Cleaned_v1.csv")
+
+
+# --- Large builds at the same time (Milestone 6.6) -------------------------------------
+
+
+def test_at_most_two_large_files_are_built_at_once(store, monkeypatch) -> None:
+    import threading
+    import time
+
+    running = {"xlsx": 0, "most xlsx": 0, "csv": 0, "most csv": 0}
+    guard = threading.Lock()
+    real = tabular_export.build
+
+    def counting(data, name, fmt, **kwargs):
+        with guard:
+            running[fmt] += 1
+            running[f"most {fmt}"] = max(running[f"most {fmt}"], running[fmt])
+        time.sleep(0.1)
+        with guard:
+            running[fmt] -= 1
+        return real(data, name, fmt, **kwargs)
+
+    monkeypatch.setattr(tabular_export, "build", counting)
+    builders = [export_manager.downloader(store, "original", "xlsx") for _ in range(5)]
+    builders += [export_manager.downloader(store, "original", "csv") for _ in range(4)]
+    results: list[bytes] = []
+    threads = [threading.Thread(target=lambda b=b: results.append(b())) for b in builders]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(results) == 9 and all(results)  # every file was built
+    assert running["most xlsx"] == export_manager.HEAVY_EXPORTS  # two at a time, no more
+    assert running["most csv"] > export_manager.HEAVY_EXPORTS  # CSV is never queued
+
+
+def test_a_large_build_waits_a_bounded_time(store, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(export_manager, "HEAVY_WAIT_SECONDS", 0.2)
+    taken = [export_manager._HEAVY.acquire(timeout=5) for _ in range(export_manager.HEAVY_EXPORTS)]
+    try:
+        assert all(taken)
+        with pytest.raises(ExportError, match="could not be generated"):
+            export_manager.downloader(store, "original", "xlsx")()
+        assert "no slot for an XLSX file" in caplog.text
+        assert export_manager.downloader(store, "original", "csv")()  # CSV is not queued
+    finally:
+        for _ in taken:
+            export_manager._HEAVY.release()
+    assert export_manager.downloader(store, "original", "xlsx")()[:2] == b"PK"

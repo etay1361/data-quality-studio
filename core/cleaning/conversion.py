@@ -56,13 +56,12 @@ columns, the date format used per column, and the time zone.
 
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from fractions import Fraction
-from functools import lru_cache
 from typing import ClassVar, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -239,7 +238,8 @@ class ConvertType:
             for position, value in enumerate(values)
             if isinstance(value, str)
         }
-        date_format = self._date_format(texts, name)
+        parse = _date_parser()  # repeated texts parsed once, for this conversion only
+        date_format = self._date_format(texts, name, parse)
         stamps: list[object] = [None] * len(values)
         failures: list[tuple[int, object, str]] = []
         zones: set[str] = set()
@@ -247,7 +247,7 @@ class ConvertType:
             if _is_missing(value):
                 continue
             if position in texts:
-                stamps[position] = _parse_date(texts[position], date_format)
+                stamps[position] = parse(texts[position], date_format)
                 if stamps[position] is None:
                     failures.append((position, value, "is not a date in the chosen format"))
             elif isinstance(value, datetime | date | np.datetime64) and not isinstance(value, time):
@@ -271,13 +271,15 @@ class ConvertType:
         )
         return self._localized(series, name), date_format
 
-    def _date_format(self, texts: dict[int, str], name: str) -> str | None:
+    def _date_format(
+        self, texts: dict[int, str], name: str, parse: Callable[[str, str | None], object]
+    ) -> str | None:
         if self.date_format is not None or not texts:
             return self.date_format
         fitting = [
             fmt.code
             for fmt in DATE_FORMATS
-            if all(_parse_date(text, fmt.code) is not None for text in texts.values())
+            if all(parse(text, fmt.code) is not None for text in texts.values())
         ]
         if set(fitting) == {_DAY_FIRST, _MONTH_FIRST}:
             raise CleaningOperationError(
@@ -287,7 +289,7 @@ class ConvertType:
         if len(fitting) == 1:
             return fitting[0]
         counts = {
-            fmt.code: sum(_parse_date(text, fmt.code) is not None for text in texts.values())
+            fmt.code: sum(parse(text, fmt.code) is not None for text in texts.values())
             for fmt in DATE_FORMATS
         }
         best = max(counts, key=lambda code: counts[code])
@@ -411,7 +413,25 @@ def _boolean(value: object) -> tuple[object, str | None]:
     return None, "is not True or False"
 
 
-@lru_cache(maxsize=65_536)
+_DATE_CACHE_LIMIT: Final = 65_536
+
+
+def _date_parser() -> Callable[[str, str | None], pd.Timestamp | None]:
+    """``_parse_date`` with a cache that lives only as long as one conversion (Milestone
+    6.6): the texts are user data and are never kept by the process afterwards."""
+    cache: dict[tuple[str, str | None], pd.Timestamp | None] = {}
+
+    def parse(text: str, code: str | None) -> pd.Timestamp | None:
+        key = (text, code)
+        if key not in cache:
+            if len(cache) >= _DATE_CACHE_LIMIT:
+                return _parse_date(text, code)
+            cache[key] = _parse_date(text, code)
+        return cache[key]
+
+    return parse
+
+
 def _parse_date(text: str, code: str | None) -> pd.Timestamp | None:
     """The date of ``text`` in the format, or None. Repeated texts are parsed once."""
     if code is None or not _SHAPES[code].fullmatch(text):

@@ -22,6 +22,7 @@ from typing import Final
 import streamlit as st
 
 from core.common.analysis_types import SavedArtifact, WorkArea
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError, ExportError, NoActiveDatasetError
 from state import export_manager, workspace_manager
 from ui import analysis as analysis_ui
@@ -67,8 +68,8 @@ def render_save(
             )
         except (AnalysisError, NoActiveDatasetError) as error:
             st.error(components.literal(str(error)), icon=":material/error:")
-        except Exception:  # an unexpected failure must not crash the page or change state
-            logger.exception("Saving the %s result failed", area.label)
+        except Exception as error:  # an unexpected failure must not crash the page
+            log_failure(logger, "Saving the %s result failed", area.label, error=error)
             st.error(
                 "The table was not saved because of an unexpected error. The result is kept.",
                 icon=":material/error:",
@@ -130,8 +131,8 @@ def render_downloads(
             except (AnalysisError, ExportError, NoActiveDatasetError) as error:
                 st.caption(components.literal(str(error)))
                 continue
-            except Exception:  # an unexpected failure must not break the page
-                logger.exception("Checking the %s export of %s failed", fmt, target)
+            except Exception as error:  # an unexpected failure must not break the page
+                log_failure(logger, "Checking the %s export of %s failed", fmt, target, error=error)
                 st.caption("This file cannot be offered: an unexpected error occurred.")
                 continue
             st.download_button(

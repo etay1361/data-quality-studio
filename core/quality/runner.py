@@ -19,6 +19,7 @@ from typing import Final
 
 import pandas as pd
 
+from core.common.diagnostics import log_failure
 from core.common.exceptions import QualityConfigError
 from core.common.quality_types import (
     CheckId,
@@ -111,8 +112,8 @@ def _run_one(
         if check in (CheckId.MIXED_TYPES, CheckId.OUTLIERS):
             return function(data, analysis=analysis)
         return function(data)
-    except Exception:  # isolate the failure; never log cell values
-        logger.exception("Quality check %s failed", check.value)
+    except Exception as error:  # isolate the failure; never log cell values
+        log_failure(logger, "Quality check %s failed", check.value, error=error)
         return CheckResult.failed(check, SCORING_UNITS[check], FAILED_MESSAGE)
 
 

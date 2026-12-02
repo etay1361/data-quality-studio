@@ -23,6 +23,7 @@ import streamlit as st
 
 from core.common.analysis_types import ArtifactKind, SourceRef, WorkArea
 from core.common.chart_types import ChartConfig
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError
 from state import session_manager, workspace_manager
 from ui import analysis as analysis_ui
@@ -145,8 +146,8 @@ def _render_actions(store, base: str, summary, selected: SourceRef) -> None:
             renamed = workspace_manager.rename_artifact(store, summary.artifact_id, new_name)
         except AnalysisError as error:
             st.error(components.literal(str(error)), icon=":material/error:")
-        except Exception:  # an unexpected failure must not crash the page or change state
-            logger.exception("Renaming saved result %s failed", summary.artifact_id)
+        except Exception as error:  # an unexpected failure must not crash the page
+            log_failure(logger, "Renaming saved result %s failed", summary.artifact_id, error=error)
             st.error("The saved result was not renamed: an unexpected error occurred.")
         else:
             st.session_state.pop(f"{base}.rename.{summary.artifact_id}", None)
@@ -208,8 +209,10 @@ def _confirm_delete(store, base: str, summary, selected: SourceRef) -> None:
                 name = workspace_manager.delete_artifact(store, summary.artifact_id)
             except AnalysisError as error:
                 st.error(components.literal(str(error)), icon=":material/error:")
-            except Exception:  # an unexpected failure must not crash the page or change state
-                logger.exception("Deleting saved result %s failed", summary.artifact_id)
+            except Exception as error:  # an unexpected failure must not crash the page
+                log_failure(
+                    logger, "Deleting saved result %s failed", summary.artifact_id, error=error
+                )
                 st.error("The saved result was not deleted: an unexpected error occurred.")
             else:
                 _done(store, f"Deleted “{name}”.")

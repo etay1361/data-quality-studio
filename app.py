@@ -4,6 +4,8 @@ Business logic does not belong here (ARCHITECTURE.md, section 4.1).
 Run with: streamlit run app.py
 """
 
+import logging
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
@@ -32,6 +34,24 @@ PAGE_MODULES: Sequence[ModuleType] = (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+APP_PACKAGES = ("core", "state", "ui", "views")
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+def configure_logging() -> None:
+    """Send the application's warnings and errors, and the chart images' timings, to the
+    server log (stderr), once per process (Milestone 6.6). Messages carry no user data
+    (``core.common.diagnostics``); other libraries keep their own settings."""
+    handler_name = "dqs"
+    for package in APP_PACKAGES:
+        logger = logging.getLogger(package)
+        if not any(h.get_name() == handler_name for h in logger.handlers):
+            handler = logging.StreamHandler(sys.stderr)
+            handler.set_name(handler_name)
+            handler.setFormatter(logging.Formatter(LOG_FORMAT))
+            logger.addHandler(handler)
+            logger.setLevel(logging.WARNING)  # propagates as usual (test log capture)
+    logging.getLogger("core.exporting.chart_export").setLevel(logging.INFO)  # timings
 
 
 def page_script(module: ModuleType) -> str:
@@ -54,6 +74,7 @@ def build_pages() -> list[st.Page]:
 
 
 def main() -> None:
+    configure_logging()
     st.set_page_config(
         page_title=sidebar.APP_NAME,
         page_icon=":material/insights:",

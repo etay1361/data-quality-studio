@@ -97,6 +97,8 @@ Real-browser end-to-end tests are opt-in: they start the app on Streamlit's serv
 DQS_BROWSER_TESTS=1 python -m pytest tests/browser
 ```
 
+Performance and memory are measured by hand with `python scripts/benchmark.py` (every scenario, each in a fresh process; `--help` lists them). It generates its input files in the system's temporary folder and reports time, process and Chromium memory, and retained data per stage (docs/ARCHITECTURE.md, section 12).
+
 ## Project structure
 
 | Path | Purpose |

@@ -33,6 +33,7 @@ import streamlit as st
 from core.analysis.filters import config_problems, operators_for, parse_value, parse_values
 from core.common.analysis_types import SourceRef, WorkArea
 from core.common.data_types import ColumnKind
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError, NoActiveDatasetError
 from core.common.filter_types import (
     TEXT_OPERATORS,
@@ -466,8 +467,8 @@ def _render_actions(store, selected: SourceRef, base: str, config: FilterConfig 
                 f"{components.literal(str(error))}",
                 icon=":material/error:",
             )
-        except Exception:  # an unexpected failure must not crash the page or change state
-            logger.exception("Filters & Sorting run failed on %s", selected)
+        except Exception as error:  # an unexpected failure must not crash the page
+            log_failure(logger, "Filters & Sorting run failed on %s", selected, error=error)
             st.error(
                 "The filters were not run because of an unexpected error. The previous "
                 "result and the settings are kept.",

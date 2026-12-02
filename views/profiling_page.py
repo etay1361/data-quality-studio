@@ -12,6 +12,7 @@ from typing import Final
 import streamlit as st
 
 from core.common.data_types import DatasetProfile
+from core.common.diagnostics import log_failure
 from core.profiling import profiler
 from state import dataset_manager, session_manager
 from state.dataset_manager import SourceData
@@ -88,8 +89,8 @@ def _profile(selected: SourceData) -> DatasetProfile | None:
     try:
         with st.spinner(f"Profiling {selected.label}…"):
             profile = profiler.profile_dataset(selected.data)
-    except Exception:  # an unexpected failure must not crash the page
-        logger.exception("Profiling failed for %s", selected.label)
+    except Exception as error:  # an unexpected failure must not crash the page
+        log_failure(logger, "Profiling failed for %s", selected.label, error=error)
         st.error(
             "Profiling failed because of an unexpected error. The dataset was not changed.",
             icon=":material/error:",

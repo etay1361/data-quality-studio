@@ -44,6 +44,7 @@ from core.common.chart_types import (
     XAxis,
 )
 from core.common.data_types import ColumnKind
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError, AnalysisSourceError, NoActiveDatasetError
 from core.common.trend_types import COUNTS, Period
 from state import export_manager, session_manager, workspace_manager
@@ -404,8 +405,8 @@ def _generate(store, selected: SourceRef, config: ChartConfig) -> None:
             f"{components.literal(str(error))}",
             icon=":material/error:",
         )
-    except Exception:  # an unexpected failure must not crash the page or change state
-        logger.exception("Chart generation failed on %s", selected)
+    except Exception as error:  # an unexpected failure must not crash the page
+        log_failure(logger, "Chart generation failed on %s", selected, error=error)
         st.error(
             "The chart was not generated because of an unexpected error. The previous chart "
             "and the settings are kept.",

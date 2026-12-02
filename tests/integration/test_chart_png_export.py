@@ -177,6 +177,8 @@ def test_repeated_and_concurrent_requests_and_failures(
         raise ExportError("Kaleido timed out")
 
     monkeypatch.setattr(chart_export, "to_png", broken)
-    with pytest.raises(ExportError, match="timed out"):
+    with pytest.raises(ExportError, match="The chart image could not be generated."):
         build()  # the browser reports that the file could not be generated
     assert "Generating the PNG download of artifact:" in caplog.text
+    assert "ExportError at" in caplog.text and "timed out" not in caplog.text  # no message
+    assert "Orders by city" not in caplog.text  # nor the chart's name

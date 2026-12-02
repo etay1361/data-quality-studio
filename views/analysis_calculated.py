@@ -42,6 +42,7 @@ from core.common.calculation_types import (
     Operation,
     operations_for,
 )
+from core.common.diagnostics import log_failure
 from core.common.exceptions import AnalysisError, NoActiveDatasetError
 from core.common.filter_types import ColumnInfo
 from state import session_manager, workspace_manager
@@ -97,7 +98,7 @@ def _failed(error: Exception, what: str, context: object) -> None:
             icon=":material/error:",
         )
     else:  # an unexpected failure must not crash the page or change state
-        logger.exception("Calculated Columns: %s failed (%s)", what, context)
+        log_failure(logger, "Calculated Columns: %s", what, error=error)  # no names
         st.error(
             f"{what} Nothing was changed: an unexpected error occurred.",
             icon=":material/error:",

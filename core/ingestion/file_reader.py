@@ -57,6 +57,7 @@ from core.common.data_types import (
 from core.common.exceptions import FileReadError, ImportOptionsError, InvalidFileError
 from core.ingestion.column_types import apply_column_types, missing_marker_cells
 from core.ingestion.schema_detection import describe_columns
+from core.ingestion.xlsx_guard import UNREADABLE, WorksheetScan, check_archive, scan_worksheet
 
 MAX_FILE_SIZE_MB: Final = 20
 MAX_FILE_SIZE_BYTES: Final = MAX_FILE_SIZE_MB * 1024 * 1024
@@ -66,11 +67,7 @@ RAW_PREVIEW_ROW_LIMIT: Final = 20
 
 # utf-8-sig accepts files with or without a UTF-8 byte-order mark.
 _CSV_CODEC: Final = "utf-8-sig"
-_XLSX_UNREADABLE: Final = (
-    "The file could not be read as an XLSX workbook. It may be corrupt, "
-    "password-protected, or saved in a different format such as XLS. "
-    "Open it in a spreadsheet application, save it as .xlsx, and try again."
-)
+_XLSX_UNREADABLE: Final = UNREADABLE  # one message for the reader and the guard
 
 
 @dataclass(frozen=True)
@@ -100,6 +97,7 @@ class LoadedSource:
     encoding: str | None
     text: str | None = field(default=None, repr=False)
     grid: pd.DataFrame | None = field(default=None, repr=False)
+    worksheet: WorksheetScan | None = None  # XLSX: what the guard's scan found
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,6 +116,7 @@ class RawTable:
     sheet_name: str | None
     encoding: str | None
     notices: tuple[str, ...]
+    uncached_formula_cells: int = 0  # XLSX, in the header row and below
 
 
 @dataclass(frozen=True, eq=False)
@@ -137,6 +136,9 @@ class ParsedDataset:
     columns: tuple[ColumnSchema, ...]
     notices: tuple[str, ...]
     column_types: tuple[ColumnTypePlan, ...] = ()
+    uncached_formula_cells: int = 0
+    """XLSX formula cells (header row and below) with no saved result: imported as
+    empty cells, because a workbook is read with the values its formulas last had."""
 
     @property
     def row_count(self) -> int:
@@ -183,6 +185,7 @@ def list_worksheets(source: SourceFile) -> tuple[str, ...]:
     """Return the names of the worksheets in an XLSX workbook, in workbook order."""
     if validate_source(source) is not FileType.XLSX:
         raise ImportOptionsError("Only XLSX workbooks contain worksheets.")
+    check_archive(source.content)  # before openpyxl reads anything (Milestone 6.6)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
@@ -218,6 +221,7 @@ def load_source(source: SourceFile, *, sheet_name: str | None = None) -> LoadedS
         raise ImportOptionsError("Select a worksheet.")
     if sheet_name not in list_worksheets(source):
         raise ImportOptionsError("The selected worksheet does not exist in this workbook.")
+    scan = scan_worksheet(source.content, sheet_name)  # refuses it before it is read
     return LoadedSource(
         source_name=source.name,
         file_type=file_type,
@@ -225,6 +229,7 @@ def load_source(source: SourceFile, *, sheet_name: str | None = None) -> LoadedS
         sheet_name=sheet_name,
         encoding=None,
         grid=_read_worksheet(source.content, sheet_name),
+        worksheet=scan,
     )
 
 
@@ -336,6 +341,9 @@ def read_table(loaded: LoadedSource, *, header_row: int) -> RawTable:
         sheet_name=loaded.sheet_name,
         encoding=loaded.encoding,
         notices=tuple(notices),
+        uncached_formula_cells=(
+            0 if loaded.worksheet is None else loaded.worksheet.uncached_formulas_from(header_row)
+        ),
     )
 
 
@@ -371,6 +379,7 @@ def type_table(
         columns=describe_columns(data),
         notices=table.notices,
         column_types=plans,
+        uncached_formula_cells=table.uncached_formula_cells,
     )
 
 

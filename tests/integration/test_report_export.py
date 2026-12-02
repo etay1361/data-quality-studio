@@ -164,9 +164,10 @@ def test_a_failed_build_is_logged_and_raised(store, monkeypatch, caplog) -> None
 
     monkeypatch.setattr(export_manager, "build_report", broken)
     build = export_manager.report_downloader(export_manager.report_inputs(store), ALL_SECTIONS)
-    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="disk full"):
+    with caplog.at_level(logging.ERROR), pytest.raises(ExportError, match="could not be"):
         build()
     assert "Generating the PDF report of" in caplog.text
+    assert "builtins.RuntimeError at" in caplog.text and "disk full" not in caplog.text
 
 
 def test_unicode_names_are_noted_on_the_page(report) -> None:
