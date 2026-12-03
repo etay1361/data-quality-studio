@@ -4,7 +4,7 @@ A Streamlit application that takes a tabular dataset from a raw CSV or Excel fil
 
 The guiding principle is **transparency**: every result states which dataset and version it was computed from, nothing is recalculated or discarded behind your back, and results whose inputs changed are marked *Outdated* instead of being silently rebuilt.
 
-**Status:** feature-complete for the MVP (Phases 1 to 6, through Milestone 6.6, performance and reliability). Documentation is Milestone 6.7; deployment to Streamlit Community Cloud (Milestone 6.8) has not been done yet. See the [development plan](docs/DEVELOPMENT_PLAN.md).
+**Status:** Version 1.0.0. Deployed on Streamlit Community Cloud at <https://data-quality-studio.streamlit.app> (the app is public; the source repository is private). Some production checks are still open; see [Deployment](docs/DEPLOYMENT.md#production-verification-milestone-68) and the [development plan](docs/DEVELOPMENT_PLAN.md).
 
 ## What it does
 
@@ -108,13 +108,13 @@ The application process peaked at 420 MiB, plus about 0.65 GiB for Chromium whil
 
 - Files up to 20 MB; XLSX worksheets up to 3,000,000 cells; XLSX exports up to 2,000,000 cells (CSV has no export limit). Cleaning history and analysis results have per-session memory budgets.
 - The application keeps data in the browser session's state on the server: no accounts, no database, and no persistence between sessions. Its own code makes no network requests with your data and its own log messages exclude data values; Streamlit, the hosting platform, and third-party libraries follow their own behavior (Streamlit Community Cloud, for example, turns usage statistics on and hosts apps in the United States). These are design statements checked by tests, not an independent audit.
-- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for CSV files (dense files close to 20 MB were measured, without establishing a general bound), no memory limit across sessions, and performance on Streamlit Community Cloud that is not yet verified.
+- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for CSV files (dense files close to 20 MB were measured, without establishing a general bound), no memory limit across sessions, and, on Streamlit Community Cloud, unmeasured resource use, unverified concurrent-session isolation, and an unconfirmed image export path (see [Deployment](docs/DEPLOYMENT.md#production-verification-milestone-68)).
 
 Full details: [docs/LIMITS_AND_PRIVACY.md](docs/LIMITS_AND_PRIVACY.md).
 
 ## Deployment
 
-Designed for Streamlit Community Cloud with `requirements.txt` and `packages.txt` (Chromium and a Unicode font). No secrets are needed. Prerequisites and the verification still required are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Deployed on Streamlit Community Cloud from `main`, with `requirements.txt` and `packages.txt` (Chromium and a Unicode font). No secrets are needed. Every push to `main` redeploys the app, so changes go through a branch and a pull request whose CI run passed. Prerequisites, what was verified, and what is still open are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Project structure
 
@@ -139,7 +139,7 @@ No license has been chosen yet, so no license is granted to use, copy, or distri
 |---|---|
 | [User guide](docs/USER_GUIDE.md) | Using the six pages, an example workflow, troubleshooting |
 | [Limits, privacy, and known limitations](docs/LIMITS_AND_PRIVACY.md) | What the application enforces, how it handles data, what is not done |
-| [Deployment](docs/DEPLOYMENT.md) | Prerequisites and outstanding verification |
+| [Deployment](docs/DEPLOYMENT.md) | The deployed app, releasing changes, verified and open checks |
 | [Architecture](docs/ARCHITECTURE.md) | Technical design: state, data integrity, analysis, exports, testing, performance |
 | [Product specification](docs/PRODUCT_SPEC.md) | The approved requirements and their implemented behavior |
 | [Design system](docs/DESIGN_SYSTEM.md) | Visual and interaction rules |

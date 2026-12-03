@@ -162,3 +162,84 @@ def test_report_texts_are_the_names_only(orders) -> None:
     texts = report_texts(orders)
     assert "orders.csv" in texts and "city" in texts
     assert SECRET not in texts
+
+
+# --- Grouped findings (v1.0.0) ----------------------------------------------------------
+
+
+def tracked(finding_id: str, **settings):
+    from types import SimpleNamespace
+
+    from core.common.quality_types import CheckId, Finding, FindingScope, Severity
+
+    values = dict(
+        check=CheckId.OUTLIERS,
+        kind="iqr_outliers",
+        severity=Severity.REVIEW,
+        scope=FindingScope.CELLS,
+        columns=("amount",),
+        key=(finding_id,),
+        title=SECRET,
+        explanation="",
+        recommendation=None,
+        row_positions=[],
+        cell_count=0,
+    )
+    return SimpleNamespace(finding_id=finding_id, finding=Finding(**{**values, **settings}))
+
+
+def test_findings_are_grouped_with_totals_that_say_they_may_overlap() -> None:
+    from core.common.quality_types import CheckId, FindingScope, Severity
+
+    findings = [
+        tracked("a", cell_count=3, row_positions=[0, 1, 2]),
+        tracked("b", cell_count=2, row_positions=[1, 2]),  # overlaps a's rows
+        tracked("c", cell_count=4),  # reviewed: its own group
+        tracked("d", check=CheckId.MISSING_VALUES, kind="blank_text", cell_count=1),
+        tracked(
+            "e",
+            check=CheckId.DUPLICATE_ROWS,
+            kind="repeated_key",
+            columns=("order_id",),
+            scope=FindingScope.ROWS,
+            row_positions=[4, 5],
+        ),
+        tracked(
+            "f",
+            check=CheckId.DUPLICATE_ROWS,
+            kind="repeated_key",
+            columns=("order_id",),
+            scope=FindingScope.ROWS,
+            row_positions=[5, 6, 7],
+        ),
+        tracked(
+            "g",
+            check=CheckId.DUPLICATE_ROWS,
+            kind="duplicate_rows",
+            severity=Severity.ISSUE,
+            columns=(),
+            scope=FindingScope.ROWS,
+            row_positions=[0, 3, 8],
+            details={"repeated_rows": (3, 8), "group_size": 3},
+        ),
+        tracked(
+            "h",
+            check=CheckId.DUPLICATE_ROWS,
+            kind="duplicate_rows",
+            severity=Severity.ISSUE,
+            columns=(),
+            scope=FindingScope.ROWS,
+            row_positions=[1, 9],
+            details={"repeated_rows": (9,), "group_size": 2},
+        ),
+    ]
+    review = {"c": ("Reviewed", False)}
+    groups = pdf_report._finding_groups(findings, review)
+    table = [(g.kind, g.status, g.count, g.affected, g.may_overlap) for g in groups]
+    assert table == [
+        ("IQR outliers", "Open", 2, "5 cells", True),
+        ("IQR outliers", "Reviewed", 1, "4 cells", False),
+        ("Blank text", "Open", 1, "1 cell", False),
+        ("Repeated key", "Open", 2, "5 rows", True),  # 7 distinct rows: a total, not unique
+        ("Duplicate rows", "Open", 2, "2 groups · 5 rows in groups · 3 redundant rows", False),
+    ]

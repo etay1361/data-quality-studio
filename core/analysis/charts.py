@@ -21,6 +21,14 @@ Categories, series, and groups (approved for Milestone 5.6)
   shares always cover the whole denominator. Series: at most 8 (Bar, Line), 3 colours
   (Scatter), Other included, the largest by rows kept.
 
+Existing values (PlotMode.VALUES, v1.0.0; Bar, Line, Donut): the Y column is drawn as
+it is, each value copied from its row (type, precision, and missing values unchanged).
+Nothing is aggregated: every category (with its series), or every x (with its series),
+must be one row, and a repeated key is refused with what to do; no Other is computed
+and no series are combined, so categories or series beyond the chart's limits are left
+out and reported (a donut of existing values with more than its slices is refused). A
+date line draws the dates themselves, never periods.
+
 Measures are Group By measures (the same functions, column types, and missing-value and
 precision rules). Line charts on dates use Trend Analysis periods (every period listed,
 No data and Partial marked); on numbers, the x values in ascending order, each repeated
@@ -143,7 +151,15 @@ def chart_problems(
         need(config.value, "Value column", _NUMBERS, "it needs Integer or Decimal values")
     if kind is ChartType.BOX:
         optional(config.category, "Group column")
-    if kind in (ChartType.BAR, ChartType.LINE, ChartType.DONUT):
+    if config.plots_values:
+        need(config.y, "Y axis (values)", _NUMBERS, "plotted values need Integer or Decimal values")
+        fixed = {name.casefold() for name in FIXED_COLUMNS.get(kind, ())}
+        if config.y and config.y.casefold() in fixed:
+            problems.append(
+                f"Y axis (values): a column named “{config.y}” cannot be plotted as it is, "
+                "because the chart data uses that name; rename it with a calculated column."
+            )
+    elif kind in (ChartType.BAR, ChartType.LINE, ChartType.DONUT):
         problems += _measure_problems(config, columns, ambiguous, infos)
     if kind in (ChartType.BAR, ChartType.BOX):
         low, high = WINDOW_SIZES
@@ -217,6 +233,16 @@ def chart_data(data: pd.DataFrame, config: ChartConfig) -> ChartOutcome:
     if problems:
         raise AnalysisConfigError(" ".join(problems))
     reader = _Reader(data, infos)
+    if config.plots_values:
+        values_build = {
+            ChartType.BAR: _values_bar,
+            ChartType.LINE: _values_line,
+            ChartType.DONUT: _values_donut,
+        }[config.chart_type]
+        outcome = values_build(reader, config)
+        outcome.details.setdefault("input_rows", len(data))
+        outcome.details["plot"] = "values"
+        return outcome
     build = {
         ChartType.BAR: _bar,
         ChartType.LINE: _line,
@@ -626,6 +652,239 @@ def _check_points(points: int, what: str) -> None:
             "longer period, round the values with a calculated column, or use a Scatter or "
             "Histogram chart."
         )
+
+
+# --- Existing values (Bar, Line, Donut) ----------------------------------------------
+
+
+def _refuse_repeats(
+    keys: list[pd.Series], what: list[str], noun: tuple[str, str], fix: str
+) -> None:
+    """Refuse when a key (category, x, with its series) is on more than one row: drawing
+    existing values must never combine rows."""
+    ids, first = group_ids(keys)
+    sizes = np.bincount(ids, minlength=len(first)) if len(ids) else np.zeros(0, dtype=np.int64)
+    repeated = np.flatnonzero(sizes > 1)
+    if not len(repeated):
+        return
+    group = int(repeated[0])
+    parts = []
+    for series, label in zip(keys, what, strict=True):
+        value = series.iloc[int(first[group])]
+        shown = MISSING_LABEL if pd.isna(value) else str(value)
+        parts.append(f"{label} “{shown}”")
+    count = len(repeated)
+    raise AnalysisConfigError(
+        f"Existing values cannot be plotted as they are: {' with '.join(parts)} appears "
+        f"{int(sizes[group]):,} times ({count:,} {noun[0] if count == 1 else noun[1]} "
+        f"{'appears' if count == 1 else 'appear'} more than once), and plotting them would "
+        f"combine rows. {fix}"
+    )
+
+
+_MEASURE_FIX: Final = (
+    "Choose “Calculate a measure” (for example Sum or Average) to combine the rows of each "
+    "one, or use a source with one row per {what}, such as a Group By result."
+)
+
+
+def _plotted(reader: _Reader, config: ChartConfig, rows: np.ndarray) -> pd.Series:
+    """The Y values of ``rows``, exactly as stored (type, precision, missing values)."""
+    return reader.column(config.y).iloc[rows].reset_index(drop=True)
+
+
+def _values_series(reader: _Reader, name: str, rows: np.ndarray) -> tuple[_Selection, int]:
+    """At most MAX_SERIES series among ``rows``, in category order, never an Other: the
+    rest are left out (code -1) and counted."""
+    groups = _groups(reader.column(name).iloc[rows].reset_index(drop=True))
+    keep = groups.order[:MAX_SERIES]
+    selection = _select(groups, keep, other=False)
+    codes = np.full(len(reader.data), -1, dtype=np.int64)
+    codes[rows] = selection.codes
+    return _Selection(codes, selection.labels, selection.kinds, 0, selection.left_out), (
+        len(groups.labels) - len(keep)
+    )
+
+
+def _values_bar(reader: _Reader, config: ChartConfig) -> ChartOutcome:
+    category = reader.column(config.category)
+    keys, what = [category], ["the category"]
+    if config.series:
+        keys.append(reader.column(config.series))
+        what.append("the series")
+    pair = ("category and series pair", "category and series pairs")
+    _refuse_repeats(
+        keys,
+        what,
+        pair if config.series else ("category", "categories"),
+        _MEASURE_FIX.format(what="category and series" if config.series else "category"),
+    )
+    groups = _groups(category)
+    values = _plotted(reader, config, np.arange(len(category)))
+    if config.series:  # ordering only: a category's largest value among its series
+        largest = pd.Series(_float_values(values)).groupby(groups.ids).max()
+        ranking = [largest.get(g, np.nan) for g in range(len(groups.labels))]
+        ranking = [None if pd.isna(v) else v for v in ranking]
+    else:
+        by_group = [None] * len(groups.labels)
+        for row, g in enumerate(groups.ids):
+            by_group[g] = values.iloc[row]
+        ranking = by_group
+    ranked = _ranked(groups, ranking, config.sort is SortOrder.VALUE)
+    keep, start = _window(groups, ranked, config)
+    selection = _select(groups, keep, other=False)  # never an Other: nothing combined
+    rows = np.flatnonzero(selection.codes >= 0)
+    series, series_left_out = (None, 0)
+    if config.series:
+        series, series_left_out = _values_series(reader, config.series, rows)
+        rows = rows[series.codes[rows] >= 0]
+    order = sorted(
+        rows.tolist(),
+        key=lambda r: (selection.codes[r], series.codes[r] if series is not None else 0),
+    )
+    rows = np.asarray(order, dtype=np.int64)
+    table = {
+        "Category": [selection.labels[selection.codes[r]] for r in rows],
+        "Category kind": [selection.kinds[selection.codes[r]] for r in rows],
+    }
+    if series is not None:
+        table["Series"] = [series.labels[series.codes[r]] for r in rows]
+        table["Series kind"] = [series.kinds[series.codes[r]] for r in rows]
+    table[config.y] = _plotted(reader, config, rows)
+    details = _window_details(groups, ranked, keep, start, selection)
+    details.update(
+        charted_rows=len(rows),
+        left_out_rows=len(category) - len(rows),
+        series=len(series.labels) if series is not None else 0,
+        series_in_other=0,
+        series_left_out=series_left_out,
+        category_order=[*selection.labels],
+        series_order=[*series.labels] if series is not None else [],
+    )
+    return ChartOutcome(_frame(table), details)
+
+
+def _values_donut(reader: _Reader, config: ChartConfig) -> ChartOutcome:
+    category = reader.column(config.category)
+    _refuse_repeats(
+        [category],
+        ["the category"],
+        ("category", "categories"),
+        _MEASURE_FIX.format(what="category"),
+    )
+    numbers = _float_values(reader.column(config.y))
+    negative = int((numbers < 0).sum())
+    if negative:
+        raise AnalysisConfigError(
+            f'Y axis (values): "{config.y}" has {negative:,} negative '
+            f"value{'s' if negative != 1 else ''}; a donut shows shares of a total, so its "
+            "values cannot be negative."
+        )
+    groups = _groups(category)
+    count = len(groups.labels)
+    if count > MAX_DONUT_SLICES:
+        raise AnalysisConfigError(
+            f"A donut of existing values shows at most {MAX_DONUT_SLICES} slices, and this "
+            f"input has {count:,} categories; leaving some out would change every share. "
+            "Use a Bar chart, or “Calculate a measure” (Sum) to combine the smaller "
+            "categories into Other."
+        )
+    values = _plotted(reader, config, np.arange(len(category)))
+    by_group: list = [None] * count
+    for row, g in enumerate(groups.ids):
+        value = values.iloc[row]
+        by_group[g] = None if pd.isna(value) else value
+    ranked = _ranked(groups, by_group, by_value=True)
+    present = [by_group[g] for g in ranked if by_group[g] is not None]
+    exact = sum((Fraction(v) for v in present), Fraction(0))
+    zero_total = not present or exact == 0
+    rows = [int(np.flatnonzero(groups.ids == g)[0]) for g in ranked]
+    plotted = _plotted(reader, config, np.asarray(rows, dtype=np.int64))
+    shares = [
+        np.nan if by_group[g] is None or zero_total else _share(by_group[g], exact) for g in ranked
+    ]
+    try:
+        total = float(exact)
+    except OverflowError:
+        total = None
+    table = {
+        "Category": [groups.labels[g] for g in ranked],
+        "Category kind": [groups.kinds[g] for g in ranked],
+        config.y: plotted,
+        "Share (%)": pd.Series(shares, dtype=np.float64),
+    }
+    details = {
+        "categories": count,
+        "other_categories": 0,
+        "excluded_categories": 0,
+        "left_out_categories": 0,
+        "no_value_categories": sum(by_group[g] is None for g in ranked),
+        "zero_total": bool(zero_total),
+        "total": total if present else None,
+        "unordered": groups.unordered,
+        "category_order": [groups.labels[g] for g in ranked],
+    }
+    return ChartOutcome(_frame(table), details)
+
+
+def _values_line(reader: _Reader, config: ChartConfig) -> ChartOutcome:
+    x = reader.column(config.x)
+    dated = config.x_axis is XAxis.DATE
+    if dated:
+        moments = as_datetimes(x, config.x)
+        usable = np.asarray(moments.notna(), dtype=bool)
+        reason = "no date"
+    else:
+        usable = np.isfinite(_float_values(x))
+        reason = "a missing, non-finite, or too large x value"
+    rows = np.flatnonzero(usable)
+    keys = [x.iloc[rows].reset_index(drop=True)]
+    what = ["x"]
+    if config.series:
+        keys.append(reader.column(config.series).iloc[rows].reset_index(drop=True))
+        what.append("the series")
+    _refuse_repeats(
+        keys,
+        what,
+        ("x and series pair", "x and series pairs") if config.series else ("x value", "x values"),
+        _MEASURE_FIX.format(what="x value" + (" and series" if config.series else "")),
+    )
+    series, series_left_out = (None, 0)
+    if config.series:
+        series, series_left_out = _values_series(reader, config.series, rows)
+        rows = rows[series.codes[rows] >= 0]
+    _check_points(len(rows), "points")
+    ordered_x = (moments if dated else x).iloc[rows].reset_index(drop=True)
+    position = sort_order(pd.DataFrame({"x": ordered_x}), [SortKey("x")])
+    order = [int(rows[i]) for i in position]
+    if series is not None:  # by series (in order), then by x: one line per series
+        rank = {row: i for i, row in enumerate(order)}
+        order.sort(key=lambda r: (series.codes[r], rank[r]))
+    rows = np.asarray(order, dtype=np.int64)
+    xs = (moments if dated else x).iloc[rows].reset_index(drop=True)
+    try:
+        labels = list(to_text(xs, "x").astype(object))
+    except CleaningError:
+        labels = [str(v) for v in xs]
+    table: dict = {"X": xs, "X label": labels}
+    if series is not None:
+        table["Series"] = [series.labels[series.codes[r]] for r in rows]
+        table["Series kind"] = [series.kinds[series.codes[r]] for r in rows]
+    table[config.y] = _plotted(reader, config, rows)
+    details = {
+        "charted_rows": len(rows),
+        "excluded_rows": int((~usable).sum()),
+        "excluded_reason": reason,
+        "points": len(rows),
+        "series": len(series.labels) if series is not None else 0,
+        "series_in_other": 0,
+        "series_left_out": series_left_out,
+        "series_order": [*series.labels] if series is not None else [],
+    }
+    if dated:
+        zone = getattr(xs.dtype, "tz", None)
+        details["zone"] = str(zone) if zone is not None else None
+    return ChartOutcome(_frame(table), details)
 
 
 # --- Scatter -------------------------------------------------------------------------

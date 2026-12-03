@@ -2,11 +2,9 @@
 
 import streamlit as st
 
+from core.common.version import APP_NAME, VERSION_LABEL
 from ui.components import inline_code
 from ui.styles import STATUS_BADGE_COLORS
-
-APP_NAME = "Data Quality & Analysis Studio"
-BUILD_LABEL = "Development build · Phase 6 Export & Deployment"
 
 
 def render_sidebar(*, has_active_dataset: bool, dataset_name: str | None = None) -> None:
@@ -27,4 +25,4 @@ def render_sidebar(*, has_active_dataset: bool, dataset_name: str | None = None)
                 icon=":material/dataset:",
                 color=STATUS_BADGE_COLORS["neutral"],
             )
-        st.caption(BUILD_LABEL)
+        st.caption(VERSION_LABEL)

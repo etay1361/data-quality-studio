@@ -7,8 +7,9 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from core.cleaning.duplicates import RemoveDuplicateRows
-from core.common.analysis_types import WorkArea
-from core.common.chart_types import ChartType
+from core.common.aggregation_types import AggFunction, GroupConfig, Measure
+from core.common.analysis_types import SourceRef, WorkArea
+from core.common.chart_types import ChartSource, ChartType, PlotMode, SourceChoice
 from core.common.data_types import ImportOptions
 from core.ingestion.file_reader import SourceFile, read_dataset
 from state import cleaning_manager, dataset_manager, session_manager, workspace_manager
@@ -196,3 +197,40 @@ def test_an_unexpected_failure_keeps_the_previous_chart(page, monkeypatch, caplo
     assert "The chart was not generated because of an unexpected error" in errors
     assert "boom" not in errors and "Chart generation failed" in caplog.text
     assert result(page).result_id == chart_id
+
+
+def test_a_dataset_calculates_a_measure_by_default(page: AppTest) -> None:
+    assert widget(page, "radio", ".charts.w.plot").value == PlotMode.MEASURE
+    labels = [w.label for w in page.selectbox]
+    assert "X axis (categories)" in labels and "Series (optional)" in labels  # in the popover
+
+
+def test_a_group_by_result_plots_its_existing_values_by_default(page: AppTest) -> None:
+    store = Store(page.session_state)
+    revenue = GroupConfig(("city",), (Measure(AggFunction.SUM, "amount", "Sum of amount"),))
+    workspace_manager.run_group_by(store, SourceRef.cleaned(), revenue)
+    check(page.run())
+    set_value(page, "selectbox", ".charts.w.source", ChartSource(SourceChoice.GROUP_BY))
+    assert widget(page, "radio", ".charts.w.plot").value == PlotMode.VALUES
+    set_value(page, "selectbox", ".charts.w.category", "city")
+    set_value(page, "selectbox", ".charts.w.y", "Sum of amount")
+    click(page, ".charts.run")
+    assert "Applied: Bar chart · “Sum of amount by city”" in text(section(page), "caption")
+    assert "existing values of Sum of amount, drawn as they are" in text(section(page), "caption")
+    assert "never combined into Other" in text(section(page), "warning")  # 10 left out
+    assert "Other" not in set(result(page).data["Category"])
+    assert widget(page, "radio", ".charts.w.plot").value == PlotMode.VALUES  # kept on rerun
+    set_value(page, "radio", ".charts.w.plot", PlotMode.MEASURE)
+    check(page.run())
+    assert widget(page, "radio", ".charts.w.plot").value == PlotMode.MEASURE  # the user's choice
+
+
+def test_repeated_categories_are_refused_with_what_to_do(page: AppTest) -> None:
+    set_value(page, "radio", ".charts.w.plot", PlotMode.VALUES)
+    set_value(page, "selectbox", ".charts.w.category", "city")
+    set_value(page, "selectbox", ".charts.w.y", "amount")
+    click(page, ".charts.run")
+    refused = text(section(page), "error")
+    assert "Existing values cannot be plotted as they are" in refused
+    assert "Calculate a measure" in refused
+    assert result(page) is None

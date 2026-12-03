@@ -17,6 +17,13 @@ The result shows the figure (Plotly; its PNG button renders in the browser), wha
 left out, combined, or sampled, the applied settings, provenance and freshness, and the
 chart data (paged, exportable). It can be saved as a named chart; saved charts are drawn
 again from their snapshot, never from current data.
+
+v1.0.0: Bar, Line, and Donut charts either plot existing values (a column drawn as it is,
+one row per category; the default for Group By and Trend results and saved tables) or
+calculate a measure (the default for datasets). The main settings are the chart type,
+its data, the plot mode, and the X and Y axes; optional and advanced ones (series,
+orientation, order and window, bins, measure name, title) are under Advanced chart
+settings (a popover: the work areas are expanders, which cannot be nested).
 """
 
 import logging
@@ -27,11 +34,12 @@ import streamlit as st
 
 from core.analysis.charts import chart_problems
 from core.common.aggregation_types import FUNCTIONS, AggFunction, Measure
-from core.common.analysis_types import SourceRef, WorkArea
+from core.common.analysis_types import SourceKind, SourceRef, WorkArea
 from core.common.chart_types import (
     BIN_COUNTS,
     DEFAULT_WINDOW,
     MAX_TITLE,
+    VALUE_CHARTS,
     WINDOW_SIZES,
     BarMode,
     Bins,
@@ -39,9 +47,11 @@ from core.common.chart_types import (
     ChartSource,
     ChartType,
     Orientation,
+    PlotMode,
     SortOrder,
     SourceChoice,
     XAxis,
+    measure_name,
 )
 from core.common.data_types import ColumnKind
 from core.common.diagnostics import log_failure
@@ -89,6 +99,7 @@ def render(store, selected: SourceRef, key: str) -> None:
         problem, ref = str(error), selected  # columns shown; Generate disabled
         st.warning(components.literal(problem), icon=":material/link_off:")
     infos = {c.name: c for c in workspace_manager.aggregation_source_columns(store, ref)}
+    _default_plot(w, source, ref)
     config, problems = _render_settings(store, w, chart_type, source, infos)
     if problems:
         st.error(
@@ -102,6 +113,22 @@ def render(store, selected: SourceRef, key: str) -> None:
 
 
 # --- Settings ------------------------------------------------------------------------
+
+
+def _default_plot(w: str, source: ChartSource, ref: SourceRef) -> None:
+    """Existing values for results and saved tables (already one row per group),
+    a measure for datasets; set again only when the chart's data changes."""
+    state = st.session_state
+    signature = (source, ref)
+    if state.pop(f"{w}.plot_keep", False):  # settings restored by Reset to applied
+        state[f"{w}.plot_for"] = signature
+        return
+    if state.get(f"{w}.plot_for") == signature and f"{w}.plot" in state:
+        return
+    computed = source.choice in (SourceChoice.GROUP_BY, SourceChoice.TRENDS)
+    saved = source.choice is SourceChoice.SAVED_TABLE or ref.kind is SourceKind.SAVED_TABLE
+    state[f"{w}.plot"] = PlotMode.VALUES if computed or saved else PlotMode.MEASURE
+    state[f"{w}.plot_for"] = signature
 
 
 def _source_label(store, source: ChartSource) -> str:
@@ -186,8 +213,8 @@ def _measure(w: str, infos, chart_type: ChartType) -> Measure | None:
             column = _pick("Measure column", f"{w}.mcolumn", infos, frozenset(kinds)) or None
         if column is None:
             return None
-    default = function.default_name(column)
-    name = cells[2].text_input("Measure name", key=f"{w}.mname", placeholder=default, max_chars=100)
+    default = measure_name(function, column)
+    name = st.session_state.get(f"{w}.mname", "")  # under Advanced chart settings
     return Measure(function, column, name.strip() or default)
 
 
@@ -195,33 +222,58 @@ def _render_settings(store, w: str, chart_type: ChartType, source: ChartSource, 
     state = st.session_state
     values: dict = {"chart_type": chart_type, "source": source}
     measure = None
+    plot = PlotMode(state.get(f"{w}.plot", PlotMode.MEASURE))
+    if chart_type in VALUE_CHARTS:
+        plot = PlotMode(
+            st.radio(
+                "Plot",
+                tuple(PlotMode),
+                format_func=lambda m: PlotMode(m).label,
+                horizontal=True,
+                key=f"{w}.plot",
+                help="Existing values: each row is one category (or point), and a column is "
+                "drawn as it is. Calculate a measure: rows are grouped by category and a "
+                "measure such as Sum or Average is computed for each group.",
+            )
+        )
+        values["plot"] = plot
+        st.caption(
+            "Each category (or point) must be one row; a repeated one needs a measure."
+            if plot is PlotMode.VALUES
+            else "Rows are grouped by category, and the measure is calculated for each group."
+        )
+    plotting_values = plot is PlotMode.VALUES and chart_type in VALUE_CHARTS
     left, right = st.columns(2)
     if chart_type in (ChartType.BAR, ChartType.DONUT):
         with left:
-            values["category"] = _pick("Category column", f"{w}.category", infos, None)
-        if chart_type is ChartType.BAR:
+            values["category"] = _pick("X axis (categories)", f"{w}.category", infos, None)
+        if plotting_values:
             with right:
-                values["series"] = _pick(
-                    "Series (optional)", f"{w}.series", infos, None, optional=True
-                )
-        measure = _measure(w, infos, chart_type)
+                values["y"] = _pick("Y axis (values)", f"{w}.y", infos, NUMBERS)
+        else:
+            measure = _measure(w, infos, chart_type)
     elif chart_type is ChartType.LINE:
         state.setdefault(f"{w}.x_axis", XAxis.DATE)
         with left:
             x_axis = XAxis(
                 st.radio(
-                    "X axis",
+                    "X axis holds",
                     tuple(XAxis),
-                    format_func=lambda a: {"date": "Dates (periods)", "number": "Numbers"}[a],
+                    format_func=lambda a: {
+                        "date": "Dates" if plotting_values else "Dates (periods)",
+                        "number": "Numbers",
+                    }[a],
                     horizontal=True,
                     key=f"{w}.x_axis",
                 )
             )
             values["x_axis"] = x_axis
             kinds = DATES if x_axis is XAxis.DATE else NUMBERS
-            values["x"] = _pick("X axis column", f"{w}.x", infos, kinds)
+            values["x"] = _pick("X axis", f"{w}.x", infos, kinds)
         with right:
-            if x_axis is XAxis.DATE:
+            if plotting_values:
+                values["y"] = _pick("Y axis (values)", f"{w}.y", infos, NUMBERS)
+            elif x_axis is XAxis.DATE:
                 state.setdefault(f"{w}.period", Period.MONTH)
                 values["period"] = st.selectbox(
                     "Period",
@@ -229,18 +281,52 @@ def _render_settings(store, w: str, chart_type: ChartType, source: ChartSource, 
                     format_func=lambda p: Period(p).label,
                     key=f"{w}.period",
                 )
-            values["series"] = _pick("Series (optional)", f"{w}.series", infos, None, optional=True)
-        measure = _measure(w, infos, chart_type)
+        if not plotting_values:
+            measure = _measure(w, infos, chart_type)
     elif chart_type is ChartType.SCATTER:
         with left:
-            values["x"] = _pick("X axis column", f"{w}.x", infos, NUMBERS | DATES)
-            values["series"] = _pick("Colour (optional)", f"{w}.series", infos, None, optional=True)
+            values["x"] = _pick("X axis", f"{w}.x", infos, NUMBERS | DATES)
         with right:
-            values["y"] = _pick("Y axis column", f"{w}.y", infos, NUMBERS)
+            values["y"] = _pick("Y axis", f"{w}.y", infos, NUMBERS)
     elif chart_type is ChartType.HISTOGRAM:
         with left:
-            values["value"] = _pick("Value column", f"{w}.value", infos, NUMBERS)
+            values["value"] = _pick("Values", f"{w}.value", infos, NUMBERS)
+    else:  # BOX
+        with left:
+            values["value"] = _pick("Values", f"{w}.value", infos, NUMBERS)
         with right:
+            values["category"] = _pick(
+                "Groups (optional)", f"{w}.category", infos, None, optional=True
+            )
+    values.update(_advanced(w, chart_type, plotting_values, measure, infos, values))
+    if measure is not None:
+        values["measure"] = measure
+    values["window_start"] = int(state.get(f"{w}.window_start", 0))
+    config = ChartConfig(**values)
+    problems = list(chart_problems(config, tuple(infos.values())))
+    if chart_type in MEASURES and not plotting_values and measure is None:
+        problems.append("Choose the measure's column.")
+    return (None, problems) if problems else (config, [])
+
+
+def _advanced(w: str, chart_type: ChartType, plotting_values: bool, measure, infos, values):
+    """Optional and advanced settings, in a popover (closed by default)."""
+    state = st.session_state
+    options: dict = {}
+    with st.popover("Advanced chart settings", icon=":material/tune:"):
+        if chart_type in (ChartType.BAR, ChartType.LINE):
+            options["series"] = _pick(
+                "Series (optional)", f"{w}.series", infos, None, optional=True
+            )
+        elif chart_type is ChartType.SCATTER:
+            options["series"] = _pick(
+                "Colour (optional)", f"{w}.series", infos, None, optional=True
+            )
+        if chart_type in (ChartType.BAR, ChartType.BOX):
+            options.update(
+                _window_settings(w, chart_type, bool(values.get("category")), plotting_values)
+            )
+        if chart_type is ChartType.HISTOGRAM:
             state.setdefault(f"{w}.bins", Bins.AUTO)
             bins = Bins(
                 st.radio(
@@ -255,10 +341,10 @@ def _render_settings(store, w: str, chart_type: ChartType, source: ChartSource, 
                     key=f"{w}.bins",
                 )
             )
-            values["bins"] = bins
+            options["bins"] = bins
             if bins is Bins.COUNT:
                 state.setdefault(f"{w}.bin_count", 20)
-                values["bin_count"] = int(
+                options["bin_count"] = int(
                     st.number_input(
                         "Number of bins",
                         min_value=BIN_COUNTS[0],
@@ -268,61 +354,64 @@ def _render_settings(store, w: str, chart_type: ChartType, source: ChartSource, 
                     )
                 )
             elif bins is Bins.WIDTH:
-                values["bin_width"] = st.text_input(
+                options["bin_width"] = st.text_input(
                     "Bin width", key=f"{w}.bin_width", placeholder="For example 10 or 0.5"
                 )
-    else:  # BOX
-        with left:
-            values["value"] = _pick("Value column", f"{w}.value", infos, NUMBERS)
-        with right:
-            values["category"] = _pick(
-                "Groups (optional)", f"{w}.category", infos, None, optional=True
+        if measure is not None:
+            st.text_input(
+                "Measure name",
+                key=f"{w}.mname",
+                placeholder=measure_name(measure.function, measure.column),
+                max_chars=100,
             )
-    if chart_type in (ChartType.BAR, ChartType.BOX):
-        values.update(_window_settings(w, chart_type, bool(values.get("category"))))
-    if measure is not None:
-        values["measure"] = measure
-    values["window_start"] = int(state.get(f"{w}.window_start", 0))
-    draft = ChartConfig(**values)
-    title = st.text_input(
-        "Title",
-        key=f"{w}.title",
-        placeholder=draft.default_title(),
-        max_chars=MAX_TITLE,
-    )
-    config = ChartConfig(**{**values, "title": title.strip()})
-    problems = list(chart_problems(config, tuple(infos.values())))
-    if chart_type in MEASURES and measure is None:
-        problems.append("Choose the measure's column.")
-    return (None, problems) if problems else (config, [])
+        draft = ChartConfig(**{**values, **options, "measure": measure})
+        title = st.text_input(
+            "Title",
+            key=f"{w}.title",
+            placeholder=draft.default_title(),
+            max_chars=MAX_TITLE,
+        )
+        options["title"] = title.strip()
+    return options
 
 
-def _window_settings(w: str, chart_type: ChartType, grouped: bool) -> dict:
+def _window_settings(
+    w: str, chart_type: ChartType, grouped: bool, plotting_values: bool = False
+) -> dict:
     state = st.session_state
     if chart_type is ChartType.BOX and not grouped:
         return {}
     options: dict = {}
-    cells = st.columns(4)
     if chart_type is ChartType.BAR:
         state.setdefault(f"{w}.orientation", Orientation.VERTICAL)
-        options["orientation"] = cells[0].radio(
-            "Bars", tuple(Orientation), format_func=str.capitalize, key=f"{w}.orientation"
+        options["orientation"] = st.radio(
+            "Bars",
+            tuple(Orientation),
+            format_func=str.capitalize,
+            key=f"{w}.orientation",
+            horizontal=True,
         )
         state.setdefault(f"{w}.bar_mode", BarMode.GROUPED)
-        options["bar_mode"] = cells[1].radio(
-            "Series bars", tuple(BarMode), format_func=str.capitalize, key=f"{w}.bar_mode"
+        options["bar_mode"] = st.radio(
+            "Series bars",
+            tuple(BarMode),
+            format_func=str.capitalize,
+            key=f"{w}.bar_mode",
+            horizontal=True,
         )
     state.setdefault(f"{w}.sort", SortOrder.VALUE)
-    options["sort"] = cells[2].radio(
+    options["sort"] = st.radio(
         "Order",
         tuple(SortOrder),
         format_func=lambda s: {"value": "Largest first", "category": "By category"}[s],
         key=f"{w}.sort",
-        help="Box groups are ranked by their median.",
+        horizontal=True,
+        help="Box groups are ranked by their median; with series, existing values are "
+        "ranked by each category's largest value.",
     )
     state.setdefault(f"{w}.window", DEFAULT_WINDOW)
     options["window"] = int(
-        cells[3].number_input(
+        st.number_input(
             "Categories at a time",
             min_value=WINDOW_SIZES[0],
             max_value=WINDOW_SIZES[1],
@@ -330,6 +419,13 @@ def _window_settings(w: str, chart_type: ChartType, grouped: bool) -> dict:
             key=f"{w}.window",
         )
     )
+    if plotting_values:
+        st.caption(
+            "Existing values are never combined: categories outside the window are left "
+            "out, and the chart says how many."
+        )
+        options["include_other"] = False
+        return options
     state.setdefault(f"{w}.include_other", True)
     options["include_other"] = st.checkbox(
         "Combine the categories not shown into Other",
@@ -359,6 +455,8 @@ def _reset_to_applied(store, base: str) -> None:
     w = f"{base}.w"
     state[f"{w}.type"] = config.chart_type
     state[f"{w}.source"] = config.source
+    state[f"{w}.plot"] = config.plot
+    state[f"{w}.plot_keep"] = True  # the restored mode is not replaced by the default
     for name in ("category", "series", "x", "y", "value"):
         if getattr(config, name):
             state[f"{w}.{name}"] = getattr(config, name)
@@ -380,8 +478,11 @@ def _reset_to_applied(store, base: str) -> None:
         state[f"{w}.function"] = config.measure.function
         if config.measure.column:
             state[f"{w}.mcolumn"] = config.measure.column
-        default = config.measure.function.default_name(config.measure.column)
-        state[f"{w}.mname"] = "" if config.measure.name == default else config.measure.name
+        defaults = {
+            measure_name(config.measure.function, config.measure.column),
+            config.measure.function.default_name(config.measure.column),  # older charts
+        }
+        state[f"{w}.mname"] = "" if config.measure.name in defaults else config.measure.name
     state[f"{w}.title"] = config.title
 
 
@@ -537,7 +638,9 @@ def _window_controls(store, base: str, details: dict) -> None:
 
 def _describe(config: ChartConfig) -> str:
     parts = [f"{config.chart_type.label} chart", f"“{config.display_title}”"]
-    if config.measure is not None:
+    if config.plots_values:
+        parts.append(f"existing values of {config.y}, drawn as they are")
+    elif config.measure is not None:
         parts.append(config.measure.describe())
     return " · ".join(parts)
 
@@ -617,6 +720,7 @@ def _notes(config: ChartConfig, details: dict) -> list[tuple[str, str]]:
             )
         )
     left_out = details.get("left_out_categories", 0)
+    values_plot = details.get("plot") == "values"
     if left_out:
         notes.append(
             (
@@ -624,9 +728,23 @@ def _notes(config: ChartConfig, details: dict) -> list[tuple[str, str]]:
                 f"{_count(left_out, 'category', 'categories')} "
                 f"({_count(details.get('left_out_rows', 0), 'row')}) "
                 + ("is" if left_out == 1 else "are")
-                + " not shown: move the window or combine them into Other.",
+                + (
+                    " not shown: move the window (existing values are never combined into Other)."
+                    if values_plot
+                    else " not shown: move the window or combine them into Other."
+                ),
             )
         )
+    if details.get("series_left_out"):
+        notes.append(
+            (
+                "warning",
+                f"{_count(details['series_left_out'], 'series', 'series')} not shown: at most "
+                "8 series are drawn, and existing values are never combined.",
+            )
+        )
+    if values_plot:
+        notes.append(("caption", "Existing values are drawn as they are: nothing is calculated."))
     if details.get("series_in_other"):
         notes.append(
             (

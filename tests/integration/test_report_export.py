@@ -80,6 +80,11 @@ def test_a_full_report_states_the_applications_figures(store, report) -> None:
     before, after = impact.quality_counts(inputs.original), impact.quality_counts(inputs.cleaned)
     assert f"Rows\n{before.rows}\n{after.rows}\n{after.rows - before.rows:+,}" in text
     assert "Duplicate rows (repeats)\n1\n0\n-1" in text
+    assert "Duplicate groups\n1\n0\n-1" in text
+    flat = text.replace("\n", " ")
+    assert "1 group · 2 rows in groups · 1 redundant row" in flat  # Original's finding
+    assert "Redundant duplicate rows (repeats of an earlier identical row): 1 in Original" in flat
+    assert "are grouped. Affected is the total" in flat
     assert "Paris" not in text and "Rome" not in text  # no cell values
 
 

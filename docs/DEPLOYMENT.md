@@ -1,6 +1,8 @@
 # Deployment
 
-**Status: not deployed.** This page describes the planned deployment and what it needs. The plan is to deploy on [Streamlit Community Cloud](https://streamlit.io/cloud) from a **private** GitHub repository, to test the app privately first, and only then to make the app (not the repository) public. Deployment and its verification are Milestone 6.8 ([DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)). The application can also run on any server with Python 3.13.
+**Status: deployed.** The app runs on [Streamlit Community Cloud](https://streamlit.io/cloud) at <https://data-quality-studio.streamlit.app>, deployed from the `main` branch of a **private** GitHub repository. The app is public; the repository stays private. What was and was not verified on the platform is listed under [Production verification](#production-verification-milestone-68); some checks are still open. The application can also run on any server with Python 3.13.
+
+**Releasing changes.** Every push to `main` redeploys the public app. Changes are therefore prepared on a branch (for v1.0.0, `release/v1.0.0`), checked by CI on a pull request, and merged only after that run passes and the change is approved. A release tag (`v1.0.0`) is created only with explicit approval, on the merged commit.
 
 ## Prerequisites
 
@@ -29,7 +31,7 @@ From Streamlit's documentation (it can change without notice; check the linked p
 - **Private repositories:** an app deployed from a private repository is private (it inherits the repository's permissions); developers can later make it public in *Settings → Sharing* or with *Share*. One private app is allowed at a time; a public app, or deleting it, frees that place ([Share your app](https://docs.streamlit.io/deploy/streamlit-community-cloud/share-your-app)).
 - **Repository and app visibility are separate permissions.** The repository's visibility is a GitHub setting; the app's is a Community Cloud setting (*Sharing*). Changing the app's sharing setting is not documented to change the repository's visibility, and the documentation does not say whether a public app shows a link to, or the contents of, its source. Both are therefore verified anonymously right after the app is made public (step 5).
 
-Measured locally, the application process peaked at about 0.4 to 0.5 GiB for the largest workloads and Chromium at about 0.63 to 0.82 GiB while a PNG is drawn ([ARCHITECTURE.md](ARCHITECTURE.md), section 12). Whether this fits the memory and CPU the platform gives this app is to be verified after deployment.
+Measured locally, the application process peaked at about 0.4 to 0.5 GiB for the largest workloads and Chromium at about 0.63 to 0.82 GiB while a PNG is drawn ([ARCHITECTURE.md](ARCHITECTURE.md), section 12). The workloads tested on the platform completed (see *Production verification*), but the app's exact memory and CPU use there has not been measured.
 
 ### Steps
 
@@ -70,7 +72,7 @@ The app follows the `main` branch, so a pushed commit is deployed automatically.
 - **Withdraw public access:** set *Settings → Sharing* back to *Only specific people can view this app*.
 - **Emergency stop:** delete the app; it can be created again later from the same repository and, if it had one, the same custom subdomain.
 
-After verification, the deployed commit is to be tagged `v1.0.0`.
+After verification, and only with explicit approval, the deployed commit is tagged `v1.0.0`.
 
 ## Other servers
 
@@ -88,16 +90,23 @@ Streamlit listens on all network interfaces by default; put it behind a reverse 
 
 ## Production verification (Milestone 6.8)
 
-None of these has been verified yet. Run them on the private app first; once it is public, repeat the smoke check and complete the anonymous source check of step 5 immediately.
+These are the checks made on the deployed app, and those still open. Only what is listed as verified was verified; nothing here is an audit, and no absolute privacy or security guarantee is made.
 
-- [ ] **Build:** dependencies installed with Python 3.13; `chromium` and `fonts-dejavu-core` installed; no errors in the log.
-- [ ] **Smoke:** the app loads and all six pages render; the sidebar shows the current build label.
-- [ ] **Workflow:** the [example workflow](USER_GUIDE.md#example-workflow-with-the-sample-dataset) end to end, including an Outdated saved item after a Reset.
-- [ ] **Exports in a real browser:** CSV and XLSX downloads, a server-side PNG (2,400 × 1,400 pixels) and the chart's in-browser PNG, and a PDF report with all seven sections; a PDF with Hebrew names prints them without `[?]`.
-- [ ] **Refusals:** a non-UTF-8 CSV, an oversized workbook, and an XLSX export over its limit are refused with their reasons.
-- [ ] **Workload:** a 100,000 × 20 CSV (13 MB) through quality checks, a cleaning action, and the exports, then a CSV close to 20 MB, without a resource-limit message.
-- [ ] **Concurrent sessions:** two or three browser sessions working at the same time, including PNG and PDF exports, without a resource-limit message.
-- [ ] **Logs:** *Manage app* shows the application's PNG timings and no data values.
-- [ ] **Source not exposed:** the anonymous checks of step 5 pass immediately after the app is made public; the repository is still private on GitHub.
+**Verified on Streamlit Community Cloud**
 
-Release is accepted when every check passes, CI passed for the deployed commit, and no private information is in the repository. If the server-side PNG fails on the platform (no browser found, drawings over the 30-second limit, or memory over the platform's limit), the options (keeping it as documented, disabling it with its stated reason by removing `chromium`, or changing its limits) are decided before release; none is applied without approval.
+- [x] **Sample workflow:** the sample dataset through the application's pages.
+- [x] **Tabular exports:** CSV and XLSX downloads; filtered CSV and XLSX exports were compared against their expected results.
+- [x] **Charts:** a chart's underlying data export and a chart image export.
+- [x] **PDF reports:** English reports, and a report with Hebrew column names.
+- [x] **Large dataset:** a 100,000-row × 20-column dataset; its PDF report matched the expected row, duplicate, and missing-cell counts.
+
+**Not verified (open)**
+
+- [ ] **Image export path:** the chart image export was tested, but whether the file came from the server-side PNG export (Kaleido and Chromium, 2,400 × 1,400 pixels) or from the browser's own PNG button, and so its original format and size, has not been conclusively established.
+- [ ] **Concurrent sessions:** isolation between sessions working at the same time on the platform.
+- [ ] **Source not exposed:** the anonymous checks of step 5 (no source code or repository content reachable without signing in) after the app was made public.
+- [ ] **Resources:** the app's exact memory and CPU use on the platform.
+- [ ] **Largest CSV files:** behavior with a CSV close to the 20 MB upload limit.
+- [ ] **Dependency versions:** the exact package versions installed by CI (and on the platform) are not recorded; `requirements.txt` sets lower bounds, not pinned versions.
+
+The open checks are carried forward as known limitations ([LIMITS_AND_PRIVACY.md](LIMITS_AND_PRIVACY.md)). If the server-side PNG turns out to fail on the platform (no browser found, drawings over the 30-second limit, or memory over the platform's limit), the options (keeping it as documented, disabling it with its stated reason by removing `chromium`, or changing its limits) are decided first; none is applied without approval.
