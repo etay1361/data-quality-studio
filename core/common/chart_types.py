@@ -9,6 +9,12 @@ read; ``chart_problems`` (core.analysis.charts) says which are missing or do not
 A chart is drawn from its chart data (one bounded table computed on the server), which
 is also what users see and export as the chart's underlying data and what a saved
 chart keeps, so a saved figure can always be drawn again exactly.
+
+Bar, Line, and Donut charts either calculate a measure (``PlotMode.MEASURE``: rows are
+grouped and a Group By measure is computed per category) or plot existing values
+(``PlotMode.VALUES``, v1.0.0: the ``y`` column is drawn as it is, one row per category,
+so nothing is aggregated, combined, or changed). Saved settings without a plot mode are
+measure charts, as they were.
 """
 
 from collections.abc import Mapping
@@ -66,6 +72,15 @@ class ChartSource:
             raise ValueError("only a saved table is named by an ID")
 
 
+class PlotMode(StrEnum):
+    VALUES = "values"  # draw a column's existing values, one row per category
+    MEASURE = "measure"  # group rows and calculate a measure per category
+
+    @property
+    def label(self) -> str:
+        return {"values": "Plot existing values", "measure": "Calculate a measure"}[self.value]
+
+
 class Orientation(StrEnum):
     VERTICAL = "vertical"
     HORIZONTAL = "horizontal"
@@ -102,9 +117,10 @@ class ChartConfig:
     category: str = ""  # Bar and Donut categories; Box groups (optional)
     series: str = ""  # Bar and Line series; Scatter colour (optional)
     x: str = ""  # Line and Scatter
-    y: str = ""  # Scatter
+    y: str = ""  # Scatter; and the values plotted by Bar, Line, and Donut in VALUES mode
     value: str = ""  # Histogram and Box
-    measure: Measure | None = None  # Bar, Line, Donut
+    measure: Measure | None = None  # Bar, Line, Donut in MEASURE mode
+    plot: PlotMode = PlotMode.MEASURE  # Bar, Line, Donut
     x_axis: XAxis = XAxis.DATE  # Line
     period: Period = Period.MONTH  # Line with a date axis
     orientation: Orientation = Orientation.VERTICAL  # Bar
@@ -126,6 +142,7 @@ class ChartConfig:
             ("bar_mode", BarMode),
             ("sort", SortOrder),
             ("bins", Bins),
+            ("plot", PlotMode),
         ):
             object.__setattr__(self, name, kind(getattr(self, name)))
         if not isinstance(self.source, ChartSource):
@@ -142,10 +159,26 @@ class ChartConfig:
         if not isinstance(self.include_other, bool):
             raise TypeError("include_other is on or off")
 
+    @property
+    def plots_values(self) -> bool:
+        """Whether this chart draws existing values (Bar, Line, Donut in VALUES mode)."""
+        return self.plot is PlotMode.VALUES and self.chart_type in VALUE_CHARTS
+
+    @property
+    def value_name(self) -> str:
+        """The name of the plotted values in the chart data (and the value axis)."""
+        if self.plots_values:
+            return self.y
+        return self.measure.name if self.measure is not None else "Row count"
+
     def default_title(self) -> str:
-        """A descriptive title from the settings."""
+        """A descriptive title from the settings: the values as named, never a measure
+        name the settings do not have."""
         kind = self.chart_type
-        what = self.measure.name if self.measure is not None else "Rows"
+        if self.plots_values:
+            what = self.y or "…"
+        else:
+            what = self.measure.name if self.measure is not None else "Rows"
         if kind is ChartType.BAR or kind is ChartType.DONUT:
             text = f"{what} by {self.category or '…'}"
         elif kind is ChartType.LINE:
@@ -184,6 +217,7 @@ class ChartConfig:
                     "column": measure.column,
                     "name": measure.name,
                 },
+                "plot": self.plot.value,
                 "x_axis": self.x_axis.value,
                 "period": self.period.value,
                 "orientation": self.orientation.value,
@@ -213,3 +247,16 @@ class ChartConfig:
 
 
 _FIELDS: Final = frozenset(ChartConfig.__dataclass_fields__) - {"source", "measure"}
+VALUE_CHARTS: Final = frozenset({ChartType.BAR, ChartType.LINE, ChartType.DONUT})
+
+
+def measure_name(function: AggFunction, column: str | None) -> str:
+    """A measure's default name for a chart. A column that already holds a measure (for
+    example "Sum of unit_price" from Group By) is quoted, so the name says what is
+    calculated: Sum of “Sum of unit_price”, not Sum of Sum of unit_price."""
+    plain = function.default_name(column)
+    if column is None:
+        return plain
+    labels = [f.label for f in AggFunction]
+    aggregated = any(column == label or column.startswith(f"{label} of ") for label in labels)
+    return f"{function.label} of “{column}”" if aggregated else plain

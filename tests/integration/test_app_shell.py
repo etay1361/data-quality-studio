@@ -49,7 +49,8 @@ def test_sidebar_shows_identity_and_empty_dataset_status(
     assert "Data Quality & Analysis Studio" in sidebar
     assert "No dataset loaded" in sidebar
     captions = "\n".join(caption.value for caption in app.sidebar.caption)
-    assert "Development build · Phase 6 Export & Deployment" in captions  # the current phase
+    assert "Version 1.0.0" in captions  # the released version
+    assert "Development build" not in captions
 
 
 def test_sidebar_persists_across_reruns(make_app: Callable[[], AppTest]) -> None:
@@ -95,3 +96,15 @@ def test_status_reflects_an_imported_dataset(make_app: Callable[[], AppTest]) ->
         "Data quality report",
     ]
     assert len(app.get("download_button")) >= 3  # CSV, XLSX, and the PDF report
+
+
+def test_the_version_shown_is_the_packages_version() -> None:
+    import tomllib
+    from pathlib import Path
+
+    from core.common.version import APP_VERSION, VERSION_LABEL
+
+    project = tomllib.loads(
+        (Path(__file__).parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+    )["project"]
+    assert project["version"] == APP_VERSION and f"Version {APP_VERSION}" == VERSION_LABEL

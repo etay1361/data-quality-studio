@@ -39,6 +39,7 @@ from core.common.cleaning_types import HistoryEntry
 from core.common.quality_types import QualityRun
 from core.common.report_types import ReportSection
 from core.common.rule_types import QualityRule, RuleResult, RuleValidity
+from core.common.version import APP_NAME, APP_VERSION
 from core.exporting.report_text import (
     Printable,
     ReportFont,
@@ -184,6 +185,7 @@ class _Writer:
                 spaceBefore=14,
                 spaceAfter=6,
                 textColor=colors.HexColor(ACCENT),
+                keepWithNext=1,
             ),
             "h2": style(
                 "h2",
@@ -407,6 +409,13 @@ class _Writer:
             self._counts[which] = impact.quality_counts(frame)
         return self._counts[which]
 
+    def duplicates(self, which: str):
+        key = f"duplicates.{which}"
+        if key not in self._counts:
+            frame = self.inputs.original if which == "original" else self.inputs.cleaned
+            self._counts[key] = impact.duplicate_counts(frame)
+        return self._counts[key]
+
     def run_for(self, source: str) -> RunInput | None:
         return next((r for r in self.inputs.quality if r.run.identity.source.value == source), None)
 
@@ -456,14 +465,18 @@ class _Writer:
             ]
         )
         before = self.counts("original")
+        dup_before, dup_after = self.duplicates("original"), self.duplicates("cleaned")
         highlights = [
             f"Cleaned (version {inputs.cleaned_version}) has {counts.rows:,} rows and "
             f"{counts.columns:,} columns; Original had {before.rows:,} rows and "
             f"{before.columns:,} columns. {steps:,} cleaning "
             f"{'step' if steps == 1 else 'steps'} applied.",
             f"Missing cells: {before.missing_cells:,} in Original, {counts.missing_cells:,} in "
-            f"Cleaned. Duplicate rows: {before.duplicate_rows:,} in Original, "
-            f"{counts.duplicate_rows:,} in Cleaned.",
+            f"Cleaned. Redundant duplicate rows (repeats of an earlier identical row): "
+            f"{dup_before.repeated_rows:,} in Original, {dup_after.repeated_rows:,} in Cleaned; "
+            f"duplicate groups: {dup_before.groups:,} ({_count(dup_before.rows_in_groups, 'row')})"
+            f" in Original, {dup_after.groups:,} ({_count(dup_after.rows_in_groups, 'row')}) "
+            "in Cleaned.",
         ]
         for run in (cleaned, original):
             if run is None:
@@ -513,7 +526,7 @@ class _Writer:
                 (f"{profile.row_count:,}", "Rows"),
                 (f"{profile.column_count:,}", "Columns"),
                 (f"{profile.missing_cells:,}", "Missing cells"),
-                (f"{profile.duplicate_rows:,}", "Duplicate rows"),
+                (f"{profile.duplicate_rows:,}", "Duplicate rows (repeats)"),
             ]
         )
         self.para(
@@ -564,6 +577,9 @@ class _Writer:
     def _quality_run(self, run: RunInput) -> None:
         quality = run.run
         score = quality.score
+        from reportlab.platypus import CondPageBreak  # noqa: PLC0415
+
+        self.add(CondPageBreak(110))  # a run's label, score, and table header stay together
         self.para(self.run_label(run), "h2")
         self.para(
             f"Run {_when(quality.started_at)} on {quality.row_count:,} rows and "
@@ -606,25 +622,42 @@ class _Writer:
             for (severity, status), count in sorted(statuses.items())
         )
         self.para(f"{len(quality.findings):,} findings: {summary}.")
-        rows = []
-        for tracked in quality.findings:
-            finding = tracked.finding
-            status, changed = run.review.get(tracked.finding_id, ("Open", False))
-            rows.append(
-                (
-                    escape(finding.check.label),
-                    escape(_KINDS.get(finding.kind, finding.kind.replace("_", " ").capitalize())),
-                    self.t(", ".join(finding.columns)) or "All columns",
-                    escape(finding.severity.value),
-                    _size_of(finding),
-                    escape(status) + (" (changed since review)" if changed else ""),
-                )
-            )
+        groups = _finding_groups(quality.findings, run.review)
         self.table(
-            ["Check", "Finding", "Columns", "Severity", "Affected", "Review"],
-            rows,
-            [27, 33, 42, 18, 22, 28],
-            align_right=(4,),
+            ["Check", "Finding", "Columns", "Severity", "Review", "Findings", "Affected"],
+            [
+                (
+                    escape(g.check),
+                    escape(g.kind),
+                    self.t(", ".join(g.columns)) or "All columns",
+                    escape(g.severity),
+                    escape(g.status) + (" (changed since review)" if g.changed else ""),
+                    f"{g.count:,}",
+                    g.affected,
+                )
+                for g in groups
+            ],
+            [25, 28, 33, 15, 21, 16, 32],
+            align_right=(5,),
+        )
+        overlapping = any(g.may_overlap for g in groups)
+        self.para(
+            "Findings with the same check, kind, columns, severity, and review status are "
+            "grouped. Affected is the total over a group's findings in their own unit"
+            + (
+                ": findings can overlap (one row or cell may be part of several), so these "
+                "totals are not counts of distinct rows or cells."
+                if overlapping
+                else "."
+            )
+            + (
+                " Duplicate rows are counted as groups of identical rows, the rows in those "
+                "groups (first occurrences included), and the redundant rows that removing "
+                "duplicates would delete; groups never share a row."
+                if any(g.duplicates for g in groups)
+                else ""
+            ),
+            "small",
         )
 
     def section_custom_rules(self) -> None:
@@ -744,15 +777,13 @@ class _Writer:
             "Quality Impact.",
             "small",
         )
-        dup_before, dup_after = (
-            impact.duplicate_counts(inputs.original),
-            impact.duplicate_counts(inputs.cleaned),
-        )
+        dup_before, dup_after = self.duplicates("original"), self.duplicates("cleaned")
         rows = [
             ("Rows", before.rows, after.rows),
             ("Columns", before.columns, after.columns),
             ("Missing cells", before.missing_cells, after.missing_cells),
             ("Duplicate rows (repeats)", dup_before.repeated_rows, dup_after.repeated_rows),
+            ("Duplicate groups", dup_before.groups, dup_after.groups),
             ("Rows in duplicate groups", dup_before.rows_in_groups, dup_after.rows_in_groups),
         ]
         self.table(
@@ -917,7 +948,7 @@ class _Writer:
             topMargin=22 * mm,
             bottomMargin=20 * mm,
             title=f"Data Quality Report: {dataset}",
-            author="Data Quality & Analysis Studio",
+            author=f"{APP_NAME} {APP_VERSION}",
             subject="Data quality report",
         )
         font, generated, colors = self.font, _when(self.generated), self.colors
@@ -936,9 +967,7 @@ class _Writer:
             label = visual(dataset if len(dataset) <= 70 else dataset[:67] + "...")
             canvas.drawRightString(width - 20 * mm, height - 13 * mm, label)
             canvas.line(20 * mm, 14 * mm, width - 20 * mm, 14 * mm)
-            canvas.drawString(
-                20 * mm, 10 * mm, f"Generated {generated} · Data Quality & Analysis Studio"
-            )
+            canvas.drawString(20 * mm, 10 * mm, f"Generated {generated} · {APP_NAME} {APP_VERSION}")
             canvas.restoreState()
 
         doc.build(
@@ -999,16 +1028,92 @@ _KINDS: Final = {
 }
 
 
-def _size_of(finding) -> str:
-    """A finding's size in its own unit (FindingScope): cells, whole rows, or a column."""
-    scope = getattr(finding.scope, "value", finding.scope)
-    if scope == "rows":
-        rows = len(finding.row_positions)
-        return f"{rows:,} {'row' if rows == 1 else 'rows'}"
-    if scope == "column":
-        return "the column"
-    cells = finding.cell_count
-    return f"{cells:,} {'cell' if cells == 1 else 'cells'}"
+@dataclass(frozen=True)
+class _FindingGroup:
+    """Findings with the same check, kind, columns, severity, and review status."""
+
+    check: str
+    kind: str
+    columns: tuple[str, ...]
+    severity: str
+    status: str
+    changed: bool
+    count: int
+    affected: str
+    may_overlap: bool
+    duplicates: bool
+
+
+def _finding_groups(findings, review) -> list[_FindingGroup]:
+    """The findings grouped (in order of first appearance), each with its total size.
+
+    Duplicate-row findings are disjoint groups of identical rows: their totals are exact
+    (groups, rows in groups, redundant rows). Other totals add each finding's size, which
+    may count a row or cell more than once; ``may_overlap`` says so.
+    """
+    grouped: dict[tuple, list] = {}
+    for tracked in findings:
+        finding = tracked.finding
+        status, changed = review.get(tracked.finding_id, ("Open", False))
+        key = (
+            finding.check.label,
+            _KINDS.get(finding.kind, finding.kind.replace("_", " ").capitalize()),
+            tuple(finding.columns),
+            finding.severity.value,
+            status,
+            bool(changed),
+        )
+        grouped.setdefault(key, []).append(finding)
+    groups = []
+    for (check, kind, columns, severity, status, changed), members in grouped.items():
+        duplicates = all(f.kind == "duplicate_rows" for f in members)
+        if duplicates:
+            in_groups = sum(len(f.row_positions) for f in members)
+            redundant = sum(len(f.details.get("repeated_rows", ())) for f in members)
+            affected = (
+                f"{_count(len(members), 'group')} · {_count(in_groups, 'row')} in groups · "
+                f"{_count(redundant, 'redundant row')}"
+            )
+            overlap = False
+        else:
+            affected = _total_size(members)
+            overlap = len(members) > 1 and not affected.startswith("the column")
+        groups.append(
+            _FindingGroup(
+                check,
+                kind,
+                columns,
+                severity,
+                status,
+                changed,
+                len(members),
+                affected,
+                overlap,
+                duplicates,
+            )
+        )
+    return groups
+
+
+def _total_size(findings) -> str:
+    """The total of the findings' sizes, in their units (cells, rows, or a column)."""
+    rows = cells = columns = 0
+    for finding in findings:
+        scope = getattr(finding.scope, "value", finding.scope)
+        if scope == "rows":
+            rows += len(finding.row_positions)
+        elif scope == "column":
+            columns += 1
+        else:
+            cells += finding.cell_count
+    parts = []
+    if cells or (not rows and not columns):
+        parts.append(_count(cells, "cell"))
+    if rows:
+        parts.append(_count(rows, "row"))
+    if columns:
+        parts.append("the column" if columns == 1 else f"the column ({columns:,} findings)")
+    return " · ".join(parts)
 
 
 def _count(number: int, word: str, plural: str | None = None) -> str:

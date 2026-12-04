@@ -1,6 +1,6 @@
 [project]
 name = "data-quality-studio"
-version = "0.1.0"
+version = "1.0.0"
 description = "Streamlit application for importing, profiling, validating, cleaning, analyzing, and exporting tabular data."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"

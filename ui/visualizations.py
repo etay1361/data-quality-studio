@@ -140,7 +140,8 @@ def export_figure(config: ChartConfig, data: pd.DataFrame, details: dict) -> go.
 
 
 def _measure_name(config: ChartConfig) -> str:
-    return config.measure.name if config.measure is not None else "Row count"
+    """The plotted values' column: a measure's name, or the column drawn as it is."""
+    return config.value_name
 
 
 def _series(
@@ -195,17 +196,18 @@ def _line(config: ChartConfig, data: pd.DataFrame, details: dict) -> go.Figure:
     measure = _measure_name(config)
     parts = _series(data, "Series", details)
     dated = config.x_axis is XAxis.DATE
+    periods = "Status" in data.columns  # Trend periods; existing dates have no status
     fig = go.Figure()
     for slot, (name, part) in enumerate(parts):
         xs = _local(part["X"]) if dated else _floats(part["X"])
         hover = [
             f"{escape_label(label)}{'' if name is None else '<br>' + escape_label(name)}"
             f"<br>{escape_label(measure)}: {escape_label(exact(v))}"
-            + (f"<br>{escape_label(status)}" if dated else "")
+            + (f"<br>{escape_label(status)}" if periods else "")
             for label, v, status in zip(
                 part["X label"],
                 part[measure],
-                part["Status"] if dated else part["X label"],
+                part["Status"] if periods else part["X label"],
                 strict=True,
             )
         ]
