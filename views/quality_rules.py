@@ -5,6 +5,10 @@ findings, or review statuses. Rules run only on request: one rule from its panel
 when disabled, as an explicit one-off run) or all enabled rules. Creating, editing, or
 enabling a rule never runs it. Results belong to the source selected at the top of the
 page; deleting a rule needs confirmation.
+
+A new rule is built above the rule list; an existing rule is edited in place, inside its
+own panel, and only while it stays selected: choosing another rule (or none) closes the
+editor, so an editor never belongs to a rule other than the one shown.
 """
 
 from typing import Final
@@ -40,8 +44,9 @@ def render(source: DatasetSource) -> None:
     enabled = [rule for rule in rules if rule.enabled]
 
     toolbar = st.container(horizontal=True, gap="small")
-    if toolbar.button("Add rule", icon=":material/add:", key="quality.rules.add"):
-        store[BUILDER_KEY] = {"rule_id": None}
+    toolbar.button(
+        "Add rule", icon=":material/add:", key="quality.rules.add", on_click=_open_builder
+    )
     if toolbar.button(
         f"Run enabled rules ({len(enabled):,})",
         icon=":material/play_arrow:",
@@ -85,30 +90,66 @@ def render(source: DatasetSource) -> None:
 # --- Builder -------------------------------------------------------------------------
 
 
+def _editing(store) -> str | None:
+    """The id of the rule being edited, or None (no builder, or a new rule's)."""
+    return (store.get(BUILDER_KEY) or {}).get("rule_id")
+
+
+def _open_builder(rule: QualityRule | None = None) -> None:
+    """Open the builder for a new rule, or the editor of ``rule`` (one at a time).
+
+    The inputs start from the saved rule every time: values typed into an editor that
+    was cancelled or closed earlier are discarded, never carried over."""
+    store = st.session_state
+    quality_rule_builder.clear_inputs(store, rule)
+    store[BUILDER_KEY] = {"rule_id": rule.rule_id if rule else None}
+    store.pop(DELETE_KEY, None)
+
+
+def _close_builder(rule: QualityRule | None) -> None:
+    store = st.session_state
+    store.pop(BUILDER_KEY, None)
+    quality_rule_builder.clear_inputs(store, rule)
+
+
 def _render_builder(source: DatasetSource) -> None:
+    """The builder of a new rule, above the rule list (existing rules are edited in their
+    own panel)."""
     store = st.session_state
     request = store.get(BUILDER_KEY)
-    if request is None:
+    if request is None or request["rule_id"] is not None:
         return
-    rule = None
-    if request["rule_id"] is not None:
-        try:
-            rule = quality_manager.get_rule(store, request["rule_id"])
-        except RuleNotFoundError:
-            store.pop(BUILDER_KEY, None)
-            return
 
     def saved(rule: QualityRule, created: bool) -> None:
-        store.pop(BUILDER_KEY, None)
-        store[SELECTED_KEY] = rule.rule_id
-        _flash(f"Rule {'saved' if created else 'updated'}: {rule.label}. It has not been run.")
+        _close_builder(None)
+        store[SELECTED_KEY] = rule.rule_id  # the rule list is drawn after the builder
+        _flash(f"Rule saved: {rule.label}. It has not been run.")
         st.rerun()
 
     def cancelled() -> None:
-        store.pop(BUILDER_KEY, None)
+        _close_builder(None)
         st.rerun()
 
-    quality_rule_builder.render(source, rule, on_saved=saved, on_cancel=cancelled)
+    quality_rule_builder.render(source, None, on_saved=saved, on_cancel=cancelled)
+
+
+def _render_editor(source: DatasetSource, rule: QualityRule) -> None:
+    """The editor of the selected rule, in its panel in place of its actions."""
+
+    def saved(saved_rule: QualityRule, created: bool) -> None:
+        _close_builder(rule)
+        if saved_rule.revision == rule.revision:
+            _flash(f"Nothing changed: {saved_rule.label} is as it was.")
+        else:
+            _flash(f"Rule updated: {saved_rule.label}. It has not been run.")
+        st.rerun()
+
+    def cancelled() -> None:
+        _close_builder(rule)
+        _flash(f"Editing cancelled: {rule.label} is unchanged.")
+        st.rerun()
+
+    quality_rule_builder.render(source, rule, on_saved=saved, on_cancel=cancelled, border=False)
 
 
 # --- Selected rule -------------------------------------------------------------------
@@ -132,6 +173,12 @@ def _render_rule_panel(source, rules, validities, source_label: str) -> None:
         # A delete confirmation belongs to the rule it was opened for; choosing another
         # rule (or none) cancels it, so it never reappears later unexpectedly.
         store.pop(DELETE_KEY, None)
+    editing = _editing(store)
+    if editing is not None and editing != rule_id:
+        # Likewise an editor: it is closed (its unsaved inputs discarded) as soon as its
+        # rule is no longer the one shown, so it can never be mistaken for another's.
+        _close_builder(next((rule for rule in rules if rule.rule_id == editing), None))
+        editing = None
     if rule_id is None:
         return
     rule = next(rule for rule in rules if rule.rule_id == rule_id)
@@ -151,7 +198,10 @@ def _render_rule_panel(source, rules, validities, source_label: str) -> None:
             "not run it.",
         )
         rules_ui.validity_callout(rule, validities[rule.rule_id], source_label)
-        _render_actions(source, rule, source_label)
+        if editing == rule.rule_id:
+            _render_editor(source, rule)
+        else:
+            _render_actions(source, rule, source_label)
         st.divider()
         _render_result(source, rule, source_label)
 
@@ -167,9 +217,14 @@ def _render_actions(source: DatasetSource, rule: QualityRule, source_label: str)
         note = "" if rule.enabled else " This was a manual run; the rule stays disabled."
         _flash(f"Ran {rule.label} on {source_label}.{note}")
         st.rerun()
-    if actions.button("Edit", icon=":material/edit:", key=f"quality.rules.edit.{rule.rule_id}"):
-        store[BUILDER_KEY] = {"rule_id": rule.rule_id}
-        st.rerun()
+    actions.button(
+        "Edit",
+        icon=":material/edit:",
+        key=f"quality.rules.edit.{rule.rule_id}",
+        on_click=_open_builder,
+        args=(rule,),
+        help="Opens this rule's settings here. Saving changes does not run the rule.",
+    )
     if actions.button(
         "Delete", icon=":material/delete:", key=f"quality.rules.delete.{rule.rule_id}"
     ):
@@ -190,8 +245,8 @@ def _render_actions(source: DatasetSource, rule: QualityRule, source_label: str)
             quality_manager.delete_rule(store, rule.rule_id)
             store.pop(DELETE_KEY, None)
             store.pop(SELECTED_KEY, None)
-            if (store.get(BUILDER_KEY) or {}).get("rule_id") == rule.rule_id:
-                store.pop(BUILDER_KEY, None)
+            if _editing(store) == rule.rule_id:
+                _close_builder(rule)
             _flash(f"Deleted {rule.label}.")
             st.rerun()
         if cancel.button("Cancel", key="quality.rules.delete.cancel"):

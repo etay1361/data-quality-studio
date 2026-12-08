@@ -19,8 +19,9 @@ current; anything else (an Apply, another Restore, a new dataset) makes it stale
 a stale confirmation is dropped without changing anything, also when Confirm was
 already clicked. Confirm calls ``cleaning_manager.restore_step`` or
 ``reset_to_original`` (atomic; they also discard the pending preview), then clears the
-results the page names (the last-applied result, the Apply message) and reports the
-outcome at the top of this section. Restore is offered on earlier, still restorable
+results the page names (the last-applied result, the Apply message), records a
+``HistoryResult`` (under ``RESULT_KEY``) so the page can show the data now current, and
+reports the outcome at the top of this section. Restore is offered on earlier, still restorable
 applied steps; Original is reached with Reset.
 """
 
@@ -41,6 +42,7 @@ from views import cleaning_builder
 PREFIX: Final = "cleaning.history"
 PENDING_KEY: Final = session_manager.dataset_scoped_key("cleaning.history.pending")
 FLASH_KEY: Final = "cleaning.history.flash"
+RESULT_KEY: Final = session_manager.dataset_scoped_key("cleaning.history.result")
 EMPTY_MESSAGE: Final = (
     "No cleaning actions applied yet. Each action you apply appears here as a numbered "
     "step, with what it changed and the settings it used."
@@ -49,6 +51,29 @@ STALE_MESSAGE: Final = (
     "The confirmation was cancelled because the cleaning history changed since it was "
     "asked for. Nothing was changed; choose again."
 )
+
+
+@dataclass(frozen=True)
+class HistoryResult:
+    """The last confirmed Restore or Reset: what it did and the state it produced."""
+
+    title: str
+    message: str
+    dataset_id: str
+    step_id: str
+    version: int
+
+    def is_current(self, store: Mapping[str, Any], history: Sequence[HistoryEntry]) -> bool:
+        """Whether the Cleaned data is still exactly the state this change produced."""
+        metadata = dataset_manager.get_metadata(store)
+        current = next((entry for entry in history if entry.is_current), None)
+        return (
+            metadata is not None
+            and metadata.dataset_id == self.dataset_id
+            and current is not None
+            and current.step_id == self.step_id
+            and dataset_manager.get_versions(store).cleaned == self.version
+        )
 
 
 @dataclass(frozen=True)
@@ -304,6 +329,13 @@ def _confirm(pending: PendingChange, cleared: Sequence[str]) -> None:
         return
     for key in cleared:
         store.pop(key, None)
+    store[RESULT_KEY] = HistoryResult(
+        title=(f"Restored to step {_name(target)}" if pending.action == "restore" else "Reset"),
+        message=message,
+        dataset_id=pending.dataset_id,
+        step_id=outcome.step_id,
+        version=outcome.version,
+    )
     _flash("success", message)
 
 

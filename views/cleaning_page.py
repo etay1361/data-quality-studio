@@ -15,11 +15,16 @@ applied, a dataset replaced), the preview is discarded and the user previews aga
 Apply button is tied to one preview: after applying, the preview is gone, so a repeated
 click cannot apply anything twice. An action that would change nothing cannot be applied.
 
-After an Apply, a read-only "Last applied action" panel is shown where the preview
-was, followed by the success message. The panel keeps only the applied preview (its small
-samples, never the dataset) with the step and version it created, under a
-dataset-scoped key, and is shown only while that step is still the current Cleaned
-data of the same dataset; a new preview replaces it.
+After an Apply, a read-only "Applied result" panel is shown where the preview was,
+followed by the success message. It shows the committed change, not the preview: the
+step's changes are found by comparing its data with the data it replaced
+(``cleaning_manager.get_applied_changes``, positions and column names only), and the
+affected rows are read from the current Cleaned data (and removed rows from the
+version before), one page at a time; the whole dataset is never rendered. What was
+previewed stays available, labelled as such. The panel is kept under a dataset-scoped
+key and shown only while its step is still the current Cleaned data of the same
+dataset; a new preview replaces it. After a Restore or Reset, a "Current Cleaned data"
+panel takes its place in the same way, with the first rows of the data now current.
 """
 
 import logging
@@ -29,7 +34,7 @@ from typing import Final
 
 import streamlit as st
 
-from core.common.cleaning_types import CleaningOperation, CleaningPreview
+from core.common.cleaning_types import AppliedChanges, CleaningOperation, CleaningPreview
 from core.common.data_types import DatasetSource
 from core.common.diagnostics import log_failure
 from core.common.exceptions import (
@@ -67,12 +72,16 @@ class PreviewStatus(StrEnum):
 
 @dataclass(frozen=True)
 class AppliedResult:
-    """What the last Apply committed: the applied preview and the step it created."""
+    """What the last Apply committed: the applied preview, the step it created, and
+    what that step changed (None when it cannot be listed, with the reason)."""
 
     preview: CleaningPreview
     dataset_id: str
     step_id: str
     version: int
+    base_step_id: str = ""
+    changes: AppliedChanges | None = None
+    changes_problem: str | None = None
 
 
 def preview_status(
@@ -123,7 +132,7 @@ def render() -> None:
         _preview(operation)
     shown = _render_preview(operation, cleaned.version)
     if not shown:
-        _render_last_applied(history)
+        _render_last_applied(history, cleaned)
     _render_flash()  # below the result, at the end of the workflow
     cleaning_history.render(
         store, history, cleaned.version, cleared_on_change=(LAST_APPLIED_KEY, FLASH_KEY)
@@ -180,6 +189,7 @@ def _preview(operation: CleaningOperation) -> None:
         )
         return
     store.pop(LAST_APPLIED_KEY, None)  # the new preview takes its place
+    store.pop(cleaning_history.RESULT_KEY, None)
 
 
 def _render_preview(operation: CleaningOperation | None, version: int) -> bool:
@@ -221,10 +231,17 @@ def _render_preview(operation: CleaningOperation | None, version: int) -> bool:
     return True
 
 
-def _render_last_applied(history) -> None:
-    """The read-only result of the last Apply, while its step is still the current one."""
+def _render_last_applied(history, cleaned: dataset_manager.SourceData) -> None:
+    """The committed result of the last Apply (or Restore or Reset), while its step is
+    still the current one."""
     store = st.session_state
     result = store.get(LAST_APPLIED_KEY)
+    restored = store.get(cleaning_history.RESULT_KEY)
+    if result is None and restored is not None:
+        if restored.is_current(store, history):
+            _render_history_result(restored, cleaned)
+            return
+        store.pop(cleaning_history.RESULT_KEY, None)
     if result is None or not is_last_applied_current(store, result, history):
         store.pop(LAST_APPLIED_KEY, None)
         st.caption("Preview an action to see what it changes before applying it.")
@@ -232,10 +249,125 @@ def _render_last_applied(history) -> None:
     with st.container(border=True):
         st.markdown("**Last applied action** · :material/check_circle: Committed")
         st.caption(
-            f"Already applied: this created Cleaned version {result.version:,}. Nothing "
-            "here can be applied again; preview a new action to make another change."
+            f"{components.literal(result.preview.operation.describe())}. This is the "
+            f"Cleaned data now (version {result.version:,}), read from the committed "
+            "dataset, not from the preview. The Original data is unchanged."
         )
-        cleaning_ui.preview_panel(result.preview, applied=True)
+        if result.changes is None:
+            st.info(components.literal(result.changes_problem or ""), icon=":material/info:")
+            _first_rows(cleaned)
+        else:
+            _render_changes(store, result)
+        with st.expander("What was previewed before applying"):
+            st.caption(
+                "The preview shown before Apply (samples computed then). Applying "
+                "committed exactly this result."
+            )
+            cleaning_ui.preview_panel(result.preview, applied=True)
+
+
+def _render_changes(store, result: AppliedResult) -> None:
+    changes = result.changes
+    cleaning_ui.applied_metrics(changes)
+    if changes.columns:
+        st.dataframe(cleaning_ui.column_changes_frame(changes), hide_index=True, width="stretch")
+    if not changes.matched:
+        st.caption(
+            "Rows could not be matched one to one (their labels repeat or are new), so "
+            "only the counts are listed. Browse the Cleaned data in the Dataset Explorer "
+            "above."
+        )
+        return
+    affected = set(changes.changed_columns) | {
+        change.column for change in changes.columns if change.change == "removed"
+    }
+    key = f"cleaning.applied.{result.step_id}"
+    only = bool(affected) and st.toggle(
+        "Only the affected columns",
+        value=True,
+        key=f"{key}.only",
+        help="Hide the columns this action did not change.",
+    )
+    if changes.rows_changed:
+        st.markdown(f"**Changed rows ({changes.rows_changed:,})**")
+        start, end = _page(f"{key}.changed", changes.rows_changed)
+        after = cleaning_manager.get_step_rows(
+            store, result.step_id, changes.changed_positions[start:end]
+        )
+        before = _rows_before(store, result, start, end)
+        now_cell, before_cell = st.columns(2)
+        _table(now_cell, f"Now (Cleaned v{result.version:,})", after, affected, before, only)
+        _table(before_cell, "Before this action", before, affected, after, only)
+    elif changes.columns:
+        st.caption("No values changed: only columns or types did.")
+    if changes.rows_removed:
+        st.markdown(f"**Removed rows ({changes.rows_removed:,})**, from the version before")
+        start, end = _page(f"{key}.removed", changes.rows_removed)
+        try:
+            removed = cleaning_manager.get_step_rows(
+                store, result.base_step_id, changes.removed_positions[start:end]
+            )
+        except CleaningError:
+            removed = None
+        _table(st, "", removed, affected, None, only, shade_rows=True)
+    st.caption(
+        "Rows keep their row labels. Changed cells are shaded more strongly; the whole "
+        "Cleaned dataset is in the Dataset Explorer above."
+    )
+
+
+def _rows_before(store, result: AppliedResult, start: int, end: int):
+    """The same rows in the data the action replaced (None once that data is released)."""
+    try:
+        return cleaning_manager.get_step_rows(
+            store, result.base_step_id, result.changes.changed_before_positions[start:end]
+        )
+    except CleaningError:
+        return None
+
+
+def _table(container, title, rows, affected, other, only, *, shade_rows=False) -> None:
+    if title:
+        container.markdown(f"**{title}**")
+    if rows is None:
+        container.caption("The data before this action was released to free memory.")
+        return
+    shown = rows[[name for name in rows.columns if str(name) in affected]] if only else rows
+    if other is not None and only:
+        other = other[[name for name in other.columns if str(name) in affected]]
+    styled, config = cleaning_ui.styled_sample(
+        shown, affected, other, rows.index if shade_rows else ()
+    )
+    container.dataframe(styled, column_config=config, width="stretch")
+
+
+def _page(key: str, total: int) -> tuple[int, int]:
+    size = cleaning_ui.APPLIED_PAGE_SIZE
+    pages = max(1, -(-total // size))
+    page = st.pagination(pages, key=f"{key}.{pages}") if pages > 1 else 1
+    start = (page - 1) * size
+    end = min(total, start + size)
+    st.caption(f"Rows {start + 1:,}–{end:,} of {total:,}")
+    return start, end
+
+
+def _first_rows(cleaned: dataset_manager.SourceData) -> None:
+    rows = cleaned.rows(0, cleaning_ui.APPLIED_PAGE_SIZE)
+    st.caption(
+        f"First {len(rows):,} of {cleaned.row_count:,} rows of the current Cleaned data "
+        f"(version {cleaned.version:,}), a representative view; browse every row in the "
+        "Dataset Explorer above."
+    )
+    st.dataframe(components.display_frame(rows), width="stretch")
+
+
+def _render_history_result(
+    result: "cleaning_history.HistoryResult", cleaned: dataset_manager.SourceData
+) -> None:
+    with st.container(border=True):
+        st.markdown("**Current Cleaned data** · :material/history: " + result.title)
+        st.caption(components.literal(result.message))
+        _first_rows(cleaned)
 
 
 def is_last_applied_current(store, result: AppliedResult, history) -> bool:
@@ -270,11 +402,24 @@ def _apply(preview: CleaningPreview) -> None:
         return
     description = stored.operation.describe()
     if outcome.data_changed:
+        changes, problem = None, None
+        try:
+            changes = cleaning_manager.get_applied_changes(store, outcome.step_id)
+        except CleaningError as exc:
+            problem = str(exc)
+        except Exception as error:  # listing the changes must never undo a good Apply
+            log_failure(logger, "Listing applied changes failed for %s",
+                        stored.operation.operation_type, error=error)  # fmt: skip
+            problem = "The changes could not be listed; the action was applied."
+        store.pop(cleaning_history.RESULT_KEY, None)
         store[LAST_APPLIED_KEY] = AppliedResult(
             preview=stored,
             dataset_id=stored.dataset_id,
             step_id=outcome.step_id,
             version=outcome.version,
+            base_step_id=stored.base_step_id,
+            changes=changes,
+            changes_problem=problem,
         )
         _flash(f"Applied: {description}. The Cleaned data is now version {outcome.version}.")
     else:

@@ -13,7 +13,13 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from core.common.cleaning_types import ChangeSummary, CleaningPreview, HistoryEntry
+from core.common.cleaning_types import (
+    AppliedChanges,
+    ChangeSummary,
+    CleaningPreview,
+    DateReading,
+    HistoryEntry,
+)
 from ui import components
 from ui.quality_rules import natural_text
 from ui.styles import EMPHASIS_BACKGROUNDS, HIGHLIGHT_BACKGROUNDS
@@ -188,6 +194,128 @@ def styled_sample(
         if str(name) in columns
     }
     return styled, config
+
+
+APPLIED_PAGE_SIZE: Final = 25
+COLUMN_CHANGE_LABELS: Final = {
+    "values": "Values changed",
+    "type": "Type changed (values equal)",
+    "values and type": "Values and type changed",
+    "removed": "Removed",
+    "added": "Added",
+}
+
+
+def applied_metrics(changes: AppliedChanges) -> None:
+    """The committed change in numbers: rows before and after, rows changed or removed,
+    cells changed, and columns affected."""
+    rows, changed, removed, cells, columns = st.columns(5)
+    rows.metric(
+        "Rows",
+        f"{changes.rows_after:,}",
+        delta=f"{changes.rows_after - changes.rows_before:+,}"
+        if changes.rows_after != changes.rows_before
+        else None,
+        delta_color="off",
+        help=f"{changes.rows_before:,} before this action, {changes.rows_after:,} now.",
+    )
+    changed.metric("Rows changed", f"{changes.rows_changed:,}" if changes.matched else "–")
+    removed.metric("Rows removed", f"{changes.rows_removed:,}")
+    cells.metric("Cells changed", f"{changes.cells_changed:,}" if changes.matched else "–")
+    columns.metric("Columns affected", f"{len(changes.columns):,}")
+
+
+def _change_label(change) -> str:
+    if change.change != "renamed":
+        return COLUMN_CHANGE_LABELS[change.change]
+    label = f"Renamed from “{change.previous_name}”"
+    if change.cells_changed:
+        label += ", values changed"
+    if change.type_before:
+        label += ", type changed"
+    return label
+
+
+def column_changes_frame(changes: AppliedChanges) -> pd.DataFrame:
+    """One row per affected column: what changed, its cells, and its type before and after."""
+    return pd.DataFrame(
+        {
+            "Column": [change.column for change in changes.columns],
+            "Change": [_change_label(change) for change in changes.columns],
+            "Cells changed": [
+                change.cells_changed
+                if change.change not in ("removed", "added", "renamed") or change.cells_changed
+                else None
+                for change in changes.columns
+            ],
+            "Type before": [change.type_before or "" for change in changes.columns],
+            "Type now": [change.type_after or "" for change in changes.columns],
+        }
+    ).astype({"Cells changed": "Int64"})
+
+
+ORDER_LABELS: Final = {"day_first": "day first", "month_first": "month first"}
+
+
+def date_reading_panel(reading: DateReading) -> None:
+    """How one column reads as dates before converting (BUG-005): formats with counts,
+    values waiting for a day/month order, invalid and missing values, and examples.
+    Each value is counted once."""
+    status = (
+        ":material/check_circle: Ready to convert"
+        if reading.ready
+        else ":material/help: Choose the day/month order"
+        if reading.needs_order
+        else ":material/block: Cannot convert yet"
+    )
+    st.markdown(f"**{components.literal(reading.column)}** · {status}")
+    rows = [(label, count) for label, count in reading.formats]
+    if reading.awaiting_order:
+        rows.append(("Slash dates waiting for the day/month order", reading.awaiting_order))
+    if reading.invalid:
+        rows.append(("Invalid (not converted)", reading.invalid))
+    rows.append(("Missing (stay missing)", reading.missing))
+    st.dataframe(
+        pd.DataFrame(rows, columns=["Read as", "Values"]), hide_index=True, width="stretch"
+    )
+    notes = [
+        f"{reading.convertible:,} of {reading.values:,} values convert"
+        + (f", slash dates read {ORDER_LABELS[reading.order]}." if reading.order else ".")
+    ]
+    if reading.ambiguous:
+        examples = ", ".join(
+            f"“{text}” (row {row})" for row, text in reading.ambiguous_examples[:3]
+        )
+        notes.append(
+            f"{reading.ambiguous:,} slash "
+            f"{'date reads' if reading.ambiguous == 1 else 'dates read'} as two different "
+            f"dates, for example {examples}"
+            + (
+                f"; read {ORDER_LABELS[reading.order]} as chosen."
+                if reading.order
+                else "; they are never guessed."
+            )
+        )
+    evidence = []
+    if reading.month_first_only:
+        evidence.append(f"{reading.month_first_only:,} can only be read month first")
+    if reading.day_first_only:
+        evidence.append(f"{reading.day_first_only:,} can only be read day first")
+    if evidence and reading.needs_order:
+        notes.append(f"Of the slash dates, {' and '.join(evidence)}.")
+    st.caption(components.literal(" ".join(notes)))
+    if reading.invalid_examples:
+        st.dataframe(
+            pd.DataFrame(reading.invalid_examples, columns=["Row", "Value", "Why it is invalid"]),
+            hide_index=True,
+            width="stretch",
+        )
+    if reading.examples:
+        st.dataframe(
+            pd.DataFrame(reading.examples, columns=["Format", "Example value", "Date read"]),
+            hide_index=True,
+            width="stretch",
+        )
 
 
 def preview_panel(preview: CleaningPreview, *, applied: bool = False) -> None:
