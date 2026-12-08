@@ -597,6 +597,238 @@ def test_choosing_another_rule_cancels_a_pending_delete(page) -> None:
     assert len(rules(page)) == 2
 
 
+# --- Editing an existing rule (BUG-001) ------------------------------------------------
+
+
+def edit(app: AppTest, label: str) -> tuple[AppTest, str]:
+    """Select a rule and open its editor; returns the editor's key prefix."""
+    select_rule(app, label)
+    check(button(app, "Edit").click().run())
+    rule = next(rule for rule in rules(app) if rule.label == label)
+    return app, f"quality.rule_builder.{rule.rule_id}.{rule.revision}"
+
+
+EDITED_TYPES = [
+    (RuleType.REQUIRED, "city", None, {}),
+    (RuleType.UNIQUE, "order_id", None, {}),
+    (
+        RuleType.RANGE,
+        "quantity",
+        lambda app: (
+            app.text_input(key=f"{NEW}.range.min").input("1"),
+            app.text_input(key=f"{NEW}.range.max").input("10"),
+        ),
+        {("text_input", "range.min"): "1", ("text_input", "range.max"): "10"},
+    ),
+    (
+        RuleType.ALLOWED_VALUES,
+        "payment_method",
+        lambda app: (
+            app.text_area(key=f"{NEW}.allowed_values.values").input("Credit Card\nPayPal"),
+            app.checkbox(key=f"{NEW}.allowed_values.case").check(),
+        ),
+        {
+            ("text_area", "allowed_values.values"): "Credit Card\nPayPal",
+            ("checkbox", "allowed_values.case"): True,
+            ("checkbox", "allowed_values.trim"): False,
+        },
+    ),
+    (
+        RuleType.DATE,
+        "order_date",
+        lambda app: (
+            app.selectbox(key=f"{NEW}.date.format").set_value("%Y-%m-%d"),
+            app.date_input(key=f"{NEW}.date.earliest").set_value(dt.date(2025, 1, 1)),
+        ),
+        {
+            ("selectbox", "date.format"): "%Y-%m-%d",
+            ("date_input", "date.earliest"): dt.date(2025, 1, 1),
+            ("date_input", "date.latest"): None,
+        },
+    ),
+    (
+        RuleType.TEXT,
+        "order_id",
+        lambda app: (
+            app.number_input(key=f"{NEW}.text.max").set_value(10),
+            app.text_input(key=f"{NEW}.text.starts").input("ORD-"),
+            app.checkbox(key=f"{NEW}.text.case").check(),
+        ),
+        {
+            ("number_input", "text.max"): 10,
+            ("number_input", "text.min"): None,
+            ("text_input", "text.starts"): "ORD-",
+            ("text_input", "text.contains"): "",
+            ("checkbox", "text.case"): True,
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("rule_type", "column", "fill", "expected"),
+    EDITED_TYPES,
+    ids=[case[0].value for case in EDITED_TYPES],
+)
+def test_edit_opens_the_rule_in_its_panel_with_every_setting(
+    page, rule_type, column, fill, expected
+) -> None:
+    build(page, rule_type, column, name="Mine", fill=fill)
+    (rule,) = rules(page)
+    _, prefix = edit(page, "Mine")
+    assert "**Edit rule: Mine**" in text(page, "markdown", raw=True)
+    assert page.text_input(key=f"{prefix}.name").value == "Mine"
+    assert page.selectbox(key=f"{prefix}.type").value is rule_type
+    assert page.selectbox(key=f"{prefix}.column.{rule_type.value}").value == column
+    for (kind, suffix), value in expected.items():
+        assert getattr(page, kind)(key=f"{prefix}.{suffix}").value == value, suffix
+    labels = [widget.label for widget in page.button]
+    assert "Edit" not in labels and "Run this rule" not in labels  # replaced while editing
+    assert not any(widget.key == f"{NEW}.save" for widget in page.button)  # one builder
+    check(page.button(key=f"{prefix}.save").click().run())  # saved unchanged
+    assert rules(page) == (rule,)  # same identity, same revision: nothing changed
+    assert "Nothing changed: Mine is as it was." in text(page, "success")
+
+
+def test_saving_an_edit_updates_the_same_rule_and_leaves_others(page) -> None:
+    build(page, RuleType.REQUIRED, "city")
+    build(page, RuleType.RANGE, "quantity", name="Qty",
+          fill=lambda app: app.text_input(key=f"{NEW}.range.max").input("100"))  # fmt: skip
+    city, qty = rules(page)
+    _, prefix = edit(page, "Qty")
+    page.text_input(key=f"{prefix}.name").input("Small orders")
+    page.text_input(key=f"{prefix}.range.max").input("2")
+    check(page.button(key=f"{prefix}.save").click().run())
+    assert rules(page)[0] == city  # untouched, in place
+    edited = rules(page)[1]
+    assert (edited.rule_id, edited.revision, edited.label) == (qty.rule_id, 2, "Small orders")
+    assert edited.params == RangeParams(None, 2) and edited.enabled
+    assert len(rules(page)) == 2  # updated, not duplicated
+    assert "Rule updated: Small orders. It has not been run." in text(page, "success")
+    assert not any("rule_builder" in (widget.key or "") for widget in page.button)  # closed
+
+
+def test_quality_runs_after_an_edit_use_the_new_settings(page) -> None:
+    build(page, RuleType.RANGE, "quantity", name="Qty",
+          fill=lambda app: app.text_input(key=f"{NEW}.range.max").input("1000"))  # fmt: skip
+    (rule,) = rules(page)
+    select_rule(page, "Qty")
+    run_selected(page)
+    before = quality_manager.get_rule_run(page.session_state, rule.rule_id, CLEANED)
+    _, prefix = edit(page, "Qty")
+    page.text_input(key=f"{prefix}.range.max").input("1")
+    check(page.button(key=f"{prefix}.save").click().run())
+    run_selected(page)
+    after = quality_manager.get_rule_run(page.session_state, rule.rule_id, CLEANED)
+    data = dataset_manager.get_cleaned(page.session_state)
+    quantity = pd.to_numeric(data["quantity"], errors="coerce")
+    assert after.result.revision == 2 and rules(page)[0].params == RangeParams(None, 1)
+    above = {count.reason.value: count.count for count in after.result.failure_counts}
+    assert above["above maximum"] == int((quantity > 1).sum())  # the new maximum, 1
+    assert after.result.failed > before.result.failed
+
+
+def test_an_edit_is_validated_like_a_new_rule_and_kept_open(page) -> None:
+    build(page, RuleType.REQUIRED, "city")
+    build(page, RuleType.RANGE, "quantity", name="Qty",
+          fill=lambda app: app.text_input(key=f"{NEW}.range.max").input("10"))  # fmt: skip
+    (_, qty) = rules(page)
+    _, prefix = edit(page, "Qty")
+    page.text_input(key=f"{prefix}.range.min").input("20")
+    check(page.button(key=f"{prefix}.save").click().run())
+    assert "The minimum must not be greater than the maximum." in text(page, "error")
+    page.text_input(key=f"{prefix}.range.min").input("abc")
+    check(page.button(key=f"{prefix}.save").click().run())
+    assert "is not a number" in text(page, "error")
+    page.text_input(key=f"{prefix}.range.min").input("")
+    page.text_input(key=f"{prefix}.name").input("Required · city")  # another rule's name
+    check(page.button(key=f"{prefix}.save").click().run())
+    assert 'A rule named "Required · city" already exists' in text(page, "error")
+    assert rules(page)[1] == qty  # nothing was saved
+    assert page.text_input(key=f"{prefix}.name").value == "Required · city"  # still open
+
+
+def test_cancel_discards_changes_and_reopening_shows_the_saved_rule(page) -> None:
+    build(page, RuleType.RANGE, "quantity", name="Qty",
+          fill=lambda app: app.text_input(key=f"{NEW}.range.max").input("10"))  # fmt: skip
+    (rule,) = rules(page)
+    _, prefix = edit(page, "Qty")
+    page.text_input(key=f"{prefix}.name").input("Changed")
+    page.text_input(key=f"{prefix}.range.max").input("99")
+    check(page.selectbox(key=f"{prefix}.type").set_value(RuleType.UNIQUE).run())
+    check(page.button(key=f"{prefix}.cancel").click().run())
+    assert rules(page) == (rule,)
+    assert "Editing cancelled: Qty is unchanged." in text(page, "success")
+    assert button(page, "Edit")  # the actions are back
+    check(button(page, "Edit").click().run())  # no stale inputs from the cancelled edit
+    assert page.text_input(key=f"{prefix}.name").value == "Qty"
+    assert page.selectbox(key=f"{prefix}.type").value is RuleType.RANGE
+    assert page.text_input(key=f"{prefix}.range.max").value == "10"
+
+
+def test_repeated_edits_each_start_from_the_latest_revision(page) -> None:
+    build(page, RuleType.RANGE, "quantity", name="Qty",
+          fill=lambda app: app.text_input(key=f"{NEW}.range.max").input("10"))  # fmt: skip
+    (rule,) = rules(page)
+    for revision, maximum in ((1, "20"), (2, "30"), (3, "40")):
+        _, prefix = edit(page, "Qty")
+        assert prefix.endswith(f".{revision}")
+        assert page.text_input(key=f"{prefix}.range.max").value == str(int(maximum) - 10)
+        page.text_input(key=f"{prefix}.range.max").input(maximum)
+        check(page.button(key=f"{prefix}.save").click().run())
+    (edited,) = rules(page)
+    assert (edited.rule_id, edited.revision, edited.params) == (
+        rule.rule_id,
+        4,
+        RangeParams(None, 40),
+    )
+
+
+def test_choosing_another_rule_closes_the_editor(page) -> None:
+    build(page, RuleType.REQUIRED, "city")
+    build(page, RuleType.UNIQUE, "order_id")
+    city, unique = rules(page)
+    _, prefix = edit(page, city.label)
+    page.text_input(key=f"{prefix}.name").input("Typed but not saved")
+    select_rule(page, unique.label)  # the panel now shows another rule
+    assert not any("rule_builder" in (widget.key or "") for widget in page.button)
+    assert button(page, "Edit")  # Unique's own actions
+    select_rule(page, city.label)
+    assert button(page, "Edit")  # closed, not reopened
+    check(button(page, "Edit").click().run())
+    assert page.text_input(key=f"{prefix}.name").value == ""  # unsaved input discarded
+    assert rules(page) == (city, unique)
+
+
+def test_add_rule_and_edit_never_open_two_builders(page) -> None:
+    build(page, RuleType.REQUIRED, "city")
+    (rule,) = rules(page)
+    _, prefix = edit(page, rule.label)
+    open_builder(page)
+    assert not any(widget.key == f"{prefix}.save" for widget in page.button)
+    assert any(widget.key == f"{NEW}.save" for widget in page.button)
+    check(button(page, "Edit").click().run())
+    assert not any(widget.key == f"{NEW}.save" for widget in page.button)
+    assert any(widget.key == f"{prefix}.save" for widget in page.button)
+
+
+def test_editing_on_original_uses_original_columns(page) -> None:
+    build(page, RuleType.REQUIRED, "city")
+    check(page.radio(key="quality.source").set_value(ORIGINAL).run())
+    (rule,) = rules(page)
+    _, prefix = edit(page, rule.label)
+    check(page.selectbox(key=f"{prefix}.type").set_value(RuleType.RANGE).run())
+    check(page.selectbox(key=f"{prefix}.column.range").set_value("quantity").run())
+    page.text_input(key=f"{prefix}.range.max").input("5")
+    check(page.button(key=f"{prefix}.save").click().run())
+    (edited,) = rules(page)
+    assert (edited.rule_id, edited.rule_type, edited.column) == (
+        rule.rule_id,
+        RuleType.RANGE,
+        "quantity",
+    )
+
+
 # --- Failing rows: the rule's column is highlighted -----------------------------------
 
 

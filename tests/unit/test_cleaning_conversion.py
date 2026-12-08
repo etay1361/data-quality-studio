@@ -187,17 +187,34 @@ def test_ambiguous_day_and_month_order_needs_a_format() -> None:
     assert converted(ambiguous, "datetime", date_format="MM/DD/YYYY").iloc[0] == pd.Timestamp(
         "2026-03-04"
     )
-    day_first = text("13/04/2026", "03/04/2026")  # 13 can only be a day
-    assert converted(day_first, "datetime").iloc[1] == pd.Timestamp("2026-04-03")
+    day_first = text("13/04/2026", "03/04/2026")  # 13 can only be a day; 03/04 is either
+    refused(day_first, "datetime", "day/month order must be chosen")  # never inferred
+    assert converted(day_first, "datetime", day_order="day_first").iloc[1] == pd.Timestamp(
+        "2026-04-03"
+    )
+    only_day = text("13/04/2026", "21/04/2026", "05/05/2026")  # no ambiguous value
+    assert converted(only_day, "datetime").tolist() == [
+        pd.Timestamp("2026-04-13"),
+        pd.Timestamp("2026-04-21"),
+        pd.Timestamp("2026-05-05"),  # the same date in either order
+    ]
 
 
-def test_invalid_and_mixed_dates_are_refused() -> None:
+def test_invalid_dates_are_refused_with_their_reasons() -> None:
     message = refused(
         text("2026-01-31", "2026-02-30", "31/01/2026", "soon", "2026-1-5"),
         "datetime",
-        "4 values are not a date in the chosen format",
+        "1 value is not a real calendar date; 2 values are not a date in a supported format",
     )
-    assert '"2026-02-30" (row 2)' in message
+    assert '"2026-02-30" (row 2)' in message and '"soon" (row 4)' in message
+    assert "31/01/2026" not in message  # a valid (day-first only) date in another format
+    message = refused(
+        text("2026-01-31", "31/01/2026"),
+        "datetime",
+        "not a date in the chosen format",
+        date_format="YYYY-MM-DD",
+    )  # a specific format stays strict
+    assert '"31/01/2026" (row 2)' in message
     refused(text("x", "y"), "datetime", "no dates in a supported format")
     refused(text("26-01-31"), "datetime", "no dates")  # two-digit years are not supported
     refused(text("2026-01-31T10:00:00+02:00"), "datetime", "no dates")  # offsets: not parsed

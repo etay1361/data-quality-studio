@@ -445,6 +445,107 @@ class CleaningPreview:
 # --- Helpers -------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class DateReading:
+    """How the values of one column read as dates (BUG-005), before converting it.
+
+    Every non-missing value is counted exactly once: in ``formats`` (read in that
+    format, or already a date: "Date values"), in ``awaiting_order`` (slash dates that
+    cannot be read until a day/month order is chosen), or as ``invalid``. So
+    ``convertible + awaiting_order + invalid == values``. ``ambiguous`` counts slash
+    dates that read as two different dates (resolved by the chosen order, if any);
+    ``day_first_only`` and ``month_first_only`` count slash dates valid in only one
+    order: evidence shown to the user, never used to decide an ambiguous value.
+    ``order`` is the day/month order the slash dates are read in (None when none is
+    needed or none was chosen).
+    ``needs_order`` means the column cannot be converted until an order is chosen.
+    Examples hold at most ``DATE_EXAMPLES`` items, with 1-based row numbers.
+    """
+
+    column: str
+    values: int
+    missing: int
+    formats: tuple[tuple[str, int], ...] = ()
+    awaiting_order: int = 0
+    ambiguous: int = 0
+    ambiguous_examples: tuple[tuple[int, str], ...] = ()
+    day_first_only: int = 0
+    month_first_only: int = 0
+    invalid: int = 0
+    invalid_reasons: tuple[tuple[str, int], ...] = ()
+    invalid_examples: tuple[tuple[int, str, str], ...] = ()
+    order: str | None = None
+    needs_order: bool = False
+    examples: tuple[tuple[str, str, str], ...] = ()  # (format, text, date read)
+
+    @property
+    def convertible(self) -> int:
+        return sum(count for _, count in self.formats)
+
+    @property
+    def ready(self) -> bool:
+        """Whether every value can be converted (the all-or-nothing condition)."""
+        return not self.needs_order and not self.invalid
+
+
+DATE_EXAMPLES: Final = 5
+
+
+@dataclass(frozen=True, eq=False)
+class ColumnChange:
+    """How one column differs between the data before and after an applied action."""
+
+    column: str
+    change: str  # "values", "type", "values and type", "renamed", "removed", or "added"
+    cells_changed: int = 0
+    type_before: str | None = None
+    type_after: str | None = None
+    previous_name: str | None = None  # a renamed column's name before the action
+
+
+@dataclass(frozen=True, eq=False)
+class AppliedChanges:
+    """What an applied action actually changed, found by comparing the committed data
+    with the data it replaced (``core.cleaning.applied``). Positions and names only:
+    never cell values, so the rows shown are always read from the current data.
+
+    ``changed_positions`` are positions in the new data of rows that were kept and have
+    at least one changed cell, and ``changed_before_positions`` the same rows' positions
+    in the earlier data; ``removed_positions`` are positions in the earlier data of rows
+    that were removed. ``matched`` is False when rows could not be matched by
+    label (both lists are then empty and only the counts are known).
+    """
+
+    rows_before: int
+    rows_after: int
+    changed_positions: Any = field(repr=False)  # a NumPy array of positions
+    removed_positions: Any = field(repr=False)
+    columns: tuple[ColumnChange, ...] = ()
+    matched: bool = True
+    changed_before_positions: Any = field(default=None, repr=False)
+
+    @property
+    def rows_changed(self) -> int:
+        return len(self.changed_positions)
+
+    @property
+    def rows_removed(self) -> int:
+        return (
+            max(0, self.rows_before - self.rows_after)
+            if not self.matched
+            else len(self.removed_positions)
+        )
+
+    @property
+    def cells_changed(self) -> int:
+        return sum(change.cells_changed for change in self.columns)
+
+    @property
+    def changed_columns(self) -> tuple[str, ...]:
+        """Columns of the new data whose values or type changed, or that were added."""
+        return tuple(change.column for change in self.columns if change.change != "removed")
+
+
 def _require_count(name: str, value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"{name} must be a whole number of 0 or more")

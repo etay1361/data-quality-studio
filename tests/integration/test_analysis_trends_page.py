@@ -239,3 +239,100 @@ def test_an_unexpected_failure_keeps_the_previous_result(page, monkeypatch, capl
     assert "boom" not in errors
     assert workspace_manager.get_result(page.session_state, WorkArea.TRENDS).result_id == result_id
     assert "Trend Analysis run failed" in caplog.text
+
+
+# --- The Date column selector (UX-004) -------------------------------------------------
+
+
+def open_page(make_app, csv: str, converted: tuple[str, ...] = ()) -> AppTest:
+    """The Analysis page on a dataset whose ``converted`` columns are Date/time in Cleaned."""
+    store: dict = {}
+    session_manager.initialize_session(store)
+    dataset_manager.import_dataset(
+        store, read_dataset(SourceFile("orders.csv", csv.encode()), ImportOptions())
+    )
+    if converted:
+        convert = ConvertType(converted, "datetime")
+        cleaning_manager.apply_preview(store, cleaning_manager.create_preview(store, convert))
+    app = make_app()
+    for key, value in store.items():
+        app.session_state[key] = value
+    app.run()
+    app.switch_page(PAGE)
+    return check(app.run())
+
+
+TWO_DATES = (
+    "order_id,ordered,shipped,amount\nO1,2024-01-05,2024-01-07,10\nO2,2024-02-20,2024-03-01,20\n"
+)
+
+
+def test_without_date_columns_the_selector_is_shown_disabled_and_explains(make_app) -> None:
+    page = open_page(make_app, "order_id,day,amount\nO1,2024-01-05,10\n")  # day is text
+    selector = widget(page, "selectbox", ".trends.date")
+    assert selector.label == "Date column"
+    assert selector.disabled and selector.options == [] and selector.value is None
+    notes = text(section(page), "caption")
+    assert "no recognized Date/time column" in notes
+    assert "Cleaning page (Convert type)" in notes and "Calculated Columns" in notes
+    errors = text(section(page), "error")
+    assert "No Date/time column to choose" in errors
+    assert "Choose the date column" not in errors  # never asks for the impossible
+    assert widget(page, "button", ".trends.run").disabled
+
+
+def test_a_single_date_column_is_chosen_automatically(page: AppTest) -> None:
+    selector = widget(page, "selectbox", ".trends.date")
+    assert (selector.options, selector.value, selector.disabled) == (["day"], "day", False)
+    assert not widget(page, "button", ".trends.run").disabled
+    assert "Date column" not in text(section(page), "error")
+
+
+def test_several_date_columns_wait_for_an_explicit_choice(make_app) -> None:
+    page = open_page(make_app, TWO_DATES, ("ordered", "shipped"))
+    selector = widget(page, "selectbox", ".trends.date")
+    assert selector.options == ["ordered", "shipped"] and selector.value is None
+    assert "Choose the date column." in text(section(page), "error")
+    assert widget(page, "button", ".trends.run").disabled
+    set_value(page, "selectbox", ".trends.date", "shipped")
+    assert not widget(page, "button", ".trends.run").disabled
+    check(widget(page, "checkbox", ".trends.changes").check().run())  # another edit
+    assert widget(page, "selectbox", ".trends.date").value == "shipped"  # kept
+    click(page, ".trends.run")
+    assert "Monthly by shipped" in text(section(page), "caption")
+
+
+def test_switching_sources_revalidates_and_keeps_a_valid_choice(make_app) -> None:
+    page = open_page(make_app, TWO_DATES, ("ordered", "shipped"))
+    set_value(page, "selectbox", ".trends.date", "shipped")
+    set_value(page, "selectbox", ".source", SourceRef.original())  # both are text there
+    selector = widget(page, "selectbox", ".trends.date")
+    assert selector.options == ["shipped (not a date here)"] and selector.disabled
+    assert '"shipped" holds Text values, not dates' in text(section(page), "error")
+    assert widget(page, "button", ".trends.run").disabled
+    set_value(page, "selectbox", ".source", SourceRef.cleaned())  # valid again
+    selector = widget(page, "selectbox", ".trends.date")
+    assert (selector.options, selector.value) == (["ordered", "shipped"], "shipped")
+    assert not widget(page, "button", ".trends.run").disabled
+
+
+def test_a_stale_choice_is_flagged_beside_the_valid_columns(make_app) -> None:
+    page = open_page(make_app, TWO_DATES, ("ordered", "shipped"))
+    set_value(page, "selectbox", ".trends.date", "shipped")
+    store = Store(page.session_state)  # a later cleaning step makes shipped text again
+    back = ConvertType(("shipped",), "text")
+    cleaning_manager.apply_preview(store, cleaning_manager.create_preview(store, back))
+    check(page.run())
+    selector = widget(page, "selectbox", ".trends.date")
+    assert selector.options == ["ordered", "shipped (not a date here)"]
+    assert selector.value == "shipped" and not selector.disabled  # never replaced silently
+    assert "is not a Date/time column of this input" in text(section(page), "caption")
+    assert widget(page, "button", ".trends.run").disabled
+    set_value(page, "selectbox", ".trends.date", "ordered")
+    assert widget(page, "selectbox", ".trends.date").options == ["ordered"]
+    assert not widget(page, "button", ".trends.run").disabled
+
+
+def test_clearing_the_settings_chooses_the_only_date_again(page: AppTest) -> None:
+    click(page, ".trends.clear")
+    assert widget(page, "selectbox", ".trends.date").value == "day"

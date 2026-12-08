@@ -505,7 +505,7 @@ Operations live in `core/cleaning/` and implement `CleaningOperation` as frozen 
 | `DeleteColumns` | `columns.py` | `columns`; at least one column must remain. |
 | `RoundValues` | `numeric.py` | `columns`; `decimals` (-18 to 15). Ties half away from zero, on the decimal value. |
 | `ScaleValues` | `numeric.py` | `columns`; `operation`: `multiply`, `divide`; `factor` (finite, not 0). |
-| `ConvertType` | `conversion.py` | `columns`; `target`: `integer` (`Int64`), `decimal` (`float64`), `boolean` (`boolean`), `datetime` (`datetime64[us]`), `text` (`str`); `date_format` and `timezone` for `datetime`. |
+| `ConvertType` | `conversion.py` | `columns`; `target`: `integer` (`Int64`), `decimal` (`float64`), `boolean` (`boolean`), `datetime` (`datetime64[us]`), `text` (`str`); `date_format` (Specific format), `date_formats` (Mixed formats), `day_order` (`day_first` or `month_first`, with Detect), and `timezone` for `datetime`; `read_dates` reports how a column reads (`DateReading`) without converting. |
 
 Shared helpers are in `support.py`:
 
@@ -527,7 +527,7 @@ PRODUCT_SPEC.md, section 7, lists the user-facing rules.
 
 ### 7.7 Cleaning Page
 
-`views/cleaning_page.py` runs Configure → Preview → Apply. The page helper `views/cleaning_builder.py` turns the selected action and settings into a frozen operation without changing anything. Settings are invalid while incomplete; configuration errors are shown inline. Preview and Apply go through `state.cleaning_manager`, and `ui/cleaning.py` displays the preview. No transformation logic lives in the page.
+`views/cleaning_page.py` runs Configure → Preview → Apply. The page helper `views/cleaning_builder.py` turns the selected action and settings into a frozen operation without changing anything. Settings are invalid while incomplete; configuration errors are shown inline. Preview and Apply go through `state.cleaning_manager`, and `ui/cleaning.py` displays the preview. After Apply, `cleaning_manager.get_applied_changes` compares the new step's data with the step before it (`core/cleaning/applied.py`: positions and column names only, as `AppliedChanges`), and the page reads the affected rows of the current data with `get_step_rows`, a page at a time. No transformation logic lives in the page.
 
 A stored preview is shown only while `preview.operation` equals the operation built from the current settings (operations are frozen dataclasses) and the preview is current. When only the settings of the same action changed, the page recomputes the preview in that same rerun, so the rerun caused by leaving a field never collapses the preview area under the pointer and loses the Preview click; otherwise the preview is discarded. The Apply button is keyed by the preview's ID and applies the stored preview only if it is still the same preview. Manager operations discard the preview after applying, so reruns and repeated clicks cannot apply it twice.
 

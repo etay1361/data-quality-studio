@@ -22,7 +22,7 @@ import pandas as pd
 import streamlit as st
 
 from core.cleaning.columns import DeleteColumns, RenameColumns
-from core.cleaning.conversion import ConvertType, TargetType
+from core.cleaning.conversion import ConvertType, DayOrder, TargetType, read_dates
 from core.cleaning.duplicates import RemoveDuplicateRows
 from core.cleaning.missing_values import DropMissingRows, FillMethod, FillMissing
 from core.cleaning.numeric import MAX_DECIMALS, MIN_DECIMALS, RoundValues, ScaleValues
@@ -33,10 +33,15 @@ from core.common.data_types import ColumnKind
 from core.common.exceptions import CleaningConfigError
 from core.ingestion.schema_detection import detect_column_kind
 from core.profiling.semantic_types import DATE_FORMATS, NUMBER_PATTERN
+from ui import cleaning as cleaning_ui
 from ui import components
 
 PREFIX: Final = "cleaning.builder"
-DETECT_FORMAT: Final = "Detect automatically"
+DATE_MODES: Final = {
+    "detect": "Detect automatically",
+    "mixed": "Mixed formats",
+    "specific": "Specific format",
+}
 
 
 class Action(StrEnum):
@@ -238,17 +243,51 @@ def _convert(data: pd.DataFrame, key: str) -> CleaningOperation | None:
         "the values that stop it are listed.",
     )
     columns = _columns("Columns", column_names(data), f"{key}.columns")
-    date_format = timezone = None
+    date_format = timezone = day_order = None
+    date_formats: tuple[str, ...] = ()
     if target is TargetType.DATETIME:
-        labels = [DETECT_FORMAT, *(fmt.label for fmt in DATE_FORMATS)]
-        chosen = st.selectbox(
-            "Date format",
-            labels,
-            key=f"{key}.date_format",
-            help="Detection uses the one format every value matches. When dates could be "
-            "read day first or month first, choose the format.",
+        mode = st.radio(
+            "Date formats",
+            tuple(DATE_MODES),
+            format_func=DATE_MODES.__getitem__,
+            horizontal=True,
+            key=f"{key}.date_mode",
+            help="Detect reads each value in the supported format it matches. Mixed "
+            "formats does the same with only the formats you choose. Specific format "
+            "requires every value to be in one format.",
         )
-        date_format = None if chosen == DETECT_FORMAT else chosen
+        if mode == "detect":
+            day_order = st.selectbox(
+                "Slash dates such as 03/04/2025",
+                [None, *DayOrder],
+                format_func=lambda order: (
+                    "Not chosen: only dates with one possible reading convert"
+                    if order is None
+                    else order.label
+                ),
+                key=f"{key}.day_order",
+                help="A slash date that reads as two different dates is never guessed: "
+                "choose whether such dates are day first or month first.",
+            )
+        elif mode == "mixed":
+            chosen = st.multiselect(
+                "Formats",
+                [fmt.label for fmt in DATE_FORMATS],
+                key=f"{key}.date_formats",
+                help="Choose DD/MM/YYYY or MM/DD/YYYY, not both: the choice fixes the "
+                "day/month order.",
+            )
+            if not chosen:
+                st.caption("Choose at least one format.")
+                return None
+            date_formats = tuple(chosen)
+        else:
+            date_format = st.selectbox(
+                "Date format",
+                [fmt.label for fmt in DATE_FORMATS],
+                key=f"{key}.date_format",
+                help="Every value must be in this format; any other value stops the conversion.",
+            )
         timezone = (
             st.text_input(
                 "Time zone (optional)",
@@ -260,7 +299,22 @@ def _convert(data: pd.DataFrame, key: str) -> CleaningOperation | None:
         )
     if not columns:
         return None
-    return ConvertType(tuple(columns), target, date_format, timezone)
+    operation = ConvertType(tuple(columns), target, date_format, timezone, date_formats, day_order)
+    if target is TargetType.DATETIME and date_format is None:
+        _date_readings(data, columns, date_formats, day_order)
+    return operation
+
+
+def _date_readings(data: pd.DataFrame, columns, date_formats, day_order) -> None:
+    """How each selected column reads as dates with these settings (nothing changes)."""
+    readings = [
+        read_dates(data[name], name, date_formats=date_formats, day_order=day_order)
+        for name in columns
+        if name in data.columns
+    ]
+    with st.expander("How the values read as dates", expanded=True):
+        for reading in readings:
+            cleaning_ui.date_reading_panel(reading)
 
 
 def _round(data: pd.DataFrame, key: str) -> CleaningOperation | None:

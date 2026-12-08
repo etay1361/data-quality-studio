@@ -44,28 +44,50 @@ LATEST_DATE: Final = date(2200, 12, 31)
 DATE_FORMAT_LABELS: Final = {fmt.code: fmt.label for fmt in DATE_FORMATS}
 
 
+def input_prefix(rule: QualityRule | None) -> str:
+    """The prefix of the builder's widget keys: one set per rule revision (or new rule)."""
+    return (
+        f"quality.rule_builder.{rule.rule_id}.{rule.revision}"
+        if rule
+        else "quality.rule_builder.new"
+    )
+
+
+def clear_inputs(store, rule: QualityRule | None) -> None:
+    """Forget the builder's inputs for ``rule`` (or a new rule), so the next time it opens
+    it shows the saved settings (or a blank rule), never values left from earlier."""
+    prefix = input_prefix(rule) + "."
+    for key in [key for key in store if isinstance(key, str) and key.startswith(prefix)]:
+        del store[key]
+
+
 def render(
     source: DatasetSource,
     rule: QualityRule | None,
     *,
     on_saved,
     on_cancel,
+    border: bool = True,
 ) -> None:
     """The builder for a new rule (``rule`` None) or for editing ``rule``.
 
     ``on_saved(rule, created)`` and ``on_cancel()`` are called after a successful save
-    or a cancel; the caller closes the builder and reruns.
+    or a cancel; the caller closes the builder and reruns. Saving an edit updates the
+    same rule (same id, next revision), with the validation used when creating one.
     """
     store = st.session_state
     columns = quality_manager.rule_columns(store, source)
-    prefix = (
-        f"quality.rule_builder.{rule.rule_id}.{rule.revision}"
-        if rule
-        else "quality.rule_builder.new"
-    )
+    prefix = input_prefix(rule)
     source_label = dataset_manager.get_source(store, source).label
-    with st.container(border=True):
-        st.markdown("**Edit rule**" if rule else "**New rule**")
+    with st.container(border=border):
+        if rule:
+            st.markdown(f"**Edit rule: {components.literal(rule.label)}**")
+            st.caption(
+                f"Revision {rule.revision}. Change the settings, then **Save changes**; "
+                "**Cancel** keeps the rule as it is."
+            )
+        else:
+            st.markdown("**New rule**")
         name = st.text_input(
             "Rule name (optional)",
             value=(rule.name or "") if rule else "",

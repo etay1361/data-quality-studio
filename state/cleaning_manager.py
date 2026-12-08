@@ -53,11 +53,13 @@ from typing import Any, Final
 import pandas as pd
 
 from core.cleaning import history as history_ops
+from core.cleaning.applied import applied_changes
 from core.cleaning.history import HistoryUsage
 from core.cleaning.pipeline import build_preview, recompute_for_apply
 from core.cleaning.snapshots import is_noop, isolated_copy
 from core.common.cleaning_types import (
     DEFAULT_HISTORY_LIMITS,
+    AppliedChanges,
     CleaningOperation,
     CleaningPreview,
     HistoryEntry,
@@ -129,6 +131,41 @@ def get_step_data(store: Mapping[str, Any], step_id: str) -> pd.DataFrame:
             f'The data of step {step.index} ("{step.description}") was released to free memory.'
         )
     return isolated_copy(step.snapshot)
+
+
+def get_applied_changes(store: Mapping[str, Any], step_id: str) -> AppliedChanges:
+    """What step ``step_id`` changed compared with the step before it: positions and
+    column names only, computed from both steps' data without copying it.
+
+    Raises ``StepNotRestorableError`` when either step's data was released, and
+    ``CleaningError`` for the initial step (it changed nothing).
+    """
+    steps = _consistent(store).history.steps
+    step = next((s for s in steps if s.step_id == step_id), None)
+    if step is None or step.index == 0:
+        raise CleaningError("Only an applied step has changes to show.")
+    earlier = steps[step.index - 1]
+    if step.snapshot is None or earlier.snapshot is None:
+        raise StepNotRestorableError(
+            "The data before this step was released to free memory, so its changes "
+            "cannot be listed row by row."
+        )
+    renamed = (
+        step.resolved_params.get("renamed") if step.operation_type == "rename_columns" else None
+    )
+    return applied_changes(earlier.snapshot, step.snapshot, renamed)
+
+
+def get_step_rows(store: Mapping[str, Any], step_id: str, positions) -> pd.DataFrame:
+    """An isolated copy of a step's rows at ``positions`` (every column, row labels kept).
+
+    Only those rows are copied. Raises ``StepNotRestorableError`` once released."""
+    step = _consistent(store).history.step(step_id)
+    if step.snapshot is None:
+        raise StepNotRestorableError(
+            f'The data of step {step.index} ("{step.description}") was released to free memory.'
+        )
+    return isolated_copy(step.snapshot.iloc[list(positions)])
 
 
 # --- Previews ------------------------------------------------------------------------

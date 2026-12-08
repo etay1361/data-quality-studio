@@ -120,8 +120,13 @@ def test_refused_conversions_change_nothing(store) -> None:
 
 
 def test_detected_dates_ambiguity_and_no_ops(store) -> None:
-    outcome = apply(store, ConvertType("ordered", "datetime"))  # 13/04 and 21/04: day first
-    assert cm.get_history(store)[-1].resolved_params["date_formats"]["ordered"] == "DD/MM/YYYY"
+    # 13/04 and 21/04 can only be day first, but 03/04 could be either: never guessed.
+    with pytest.raises(CleaningOperationError, match="day/month order must be chosen"):
+        cm.create_preview(store, ConvertType("ordered", "datetime"))
+    outcome = apply(store, ConvertType("ordered", "datetime", day_order="day_first"))
+    params = cm.get_history(store)[-1].resolved_params
+    assert params["date_formats"]["ordered"] == "DD/MM/YYYY; slash dates read day first"
+    assert params["day_order"] == "day_first"
     before = active(store)
     for operation in (
         ConvertType("ordered", "datetime"),  # already a date-time

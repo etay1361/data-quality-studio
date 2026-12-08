@@ -79,25 +79,12 @@ def render(store, selected: SourceRef, key: str) -> None:
 def _render_builder(store, base: str, infos: dict[str, ColumnInfo], choice: InputChoice):
     state = st.session_state
     st.markdown("**Dates and period**")
-    dates = [name for name, info in infos.items() if info.kind is ColumnKind.DATETIME]
-    stored = state.get(f"{base}.date")
-    options = dates + ([stored] if stored and stored not in dates else [])
-    date_column = ""
     problems: list[str] = []
     when, period_cell = st.columns(2)
-    if options:
-        date_column = when.selectbox(
-            "Date column",
-            options,
-            format_func=lambda name: name if name in dates else f"{name} (not a date here)",
-            key=f"{base}.date",
-        )
-    else:
-        when.caption(
-            "This input has no Date/time column. Convert a column's type on the Cleaning "
-            "page, or add a date calculation in Calculated Columns."
-        )
-        problems.append("Choose the date column: this input has none.")
+    with when:
+        date_column, date_problem = _date_selector(base, infos)
+    if date_problem:
+        problems.append(date_problem)
     state.setdefault(f"{base}.period", Period.MONTH)
     period = Period(
         period_cell.selectbox(
@@ -136,6 +123,53 @@ def _render_builder(store, base: str, infos: dict[str, ColumnInfo], choice: Inpu
     config = TrendConfig(date_column, period, tuple(measures), changes, window, choice)
     found = trend_problems(config, tuple(infos.values()))
     return (None, list(found)) if found else (config, [])
+
+
+NO_DATES: Final = (
+    "This input has no recognized Date/time column. Convert a column to Date/time on the "
+    "Cleaning page (Convert type), then choose it here. Date calculations in Calculated "
+    "Columns also start from a Date/time column."
+)
+
+
+def _date_selector(base: str, infos: dict[str, ColumnInfo]) -> tuple[str, str | None]:
+    """The Date column selector, always shown; returns (column or "", problem or None).
+
+    Only Date/time columns of the input are offered. With none, the selector is shown
+    disabled and explains how to get one. With exactly one and no earlier choice, it is
+    chosen; with several, the user chooses. A choice is kept while it is valid; after the
+    input changes, a choice that is no longer a date stays visible and flagged (never
+    silently replaced by another column), and the trend cannot run until it is fixed."""
+    state = st.session_state
+    key = f"{base}.date"
+    dates = [name for name, info in infos.items() if info.kind is ColumnKind.DATETIME]
+    stored = state.get(key)
+    if stored is None and len(dates) == 1:
+        state[key] = stored = dates[0]
+    stale = stored is not None and stored not in dates
+    options = dates + ([stored] if stale else [])
+    chosen = st.selectbox(
+        "Date column",
+        options,
+        format_func=lambda name: name if name in dates else f"{name} (not a date here)",
+        key=key,
+        disabled=not dates,
+        placeholder="No Date/time column in this input" if not dates else "Choose a date column",
+        help="Only the input's Date/time columns are listed.",
+        **({} if key in state else {"index": None}),
+    )
+    if not dates:
+        st.caption(NO_DATES)
+        if not stale:
+            return "", "No Date/time column to choose: " + NO_DATES[0].lower() + NO_DATES[1:]
+    elif stale:
+        st.caption(
+            f"{components.inline_code(stored)} is not a Date/time column of this input. "
+            "Choose one of its date columns."
+        )
+    if chosen is None:
+        return "", "Choose the date column."
+    return chosen, None  # a stale choice is explained by the trend's own checks
 
 
 # --- Callbacks (run before the page is drawn) ----------------------------------------
