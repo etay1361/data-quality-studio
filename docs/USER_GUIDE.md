@@ -17,7 +17,7 @@ How to use Data Quality & Analysis Studio: the six pages in workflow order, a co
 ## Key ideas
 
 - **One dataset per session.** Importing a file creates two managed datasets: **Original**, exactly as imported and never changed, and **Cleaned**, the working copy that the Cleaning page changes. Every change to Cleaned creates a new version (Cleaned · v1, v2, ...).
-- **Nothing is saved between sessions.** All data and work live in the browser session on the server. Closing or reloading the tab, or a server restart, starts afresh; export what you want to keep.
+- **Nothing is saved between sessions.** Uploaded data and all work are held in server memory, scoped to your Streamlit session; your data is not stored in the browser. Closing or reloading the tab, or a server restart, starts afresh; export what you want to keep.
 - **Results name their source.** Profiling, quality results, analysis results, saved tables and charts, and exports state which dataset and version they were computed from.
 - **Current or Outdated.** When the data a result was computed from changes, the result is not recalculated: it is kept as it was and marked **Outdated**, with the reasons, until you run it again. Outdated results can still be viewed and exported; their files say so.
 - **Explicit actions.** Checks, cleaning actions, analyses, and charts run only when you click their button. Destructive actions (replacing the dataset, restoring or resetting Cleaned, deleting a saved result) ask for confirmation.
@@ -148,5 +148,6 @@ The synthetic sample (`sample_data/ecommerce_sample.csv`, 1,000 orders × 15 col
 | The browser says "Failed to generate file for download" | The file could not be built on the server. Try again; if it repeats, the server log records the failure's type and code location (the application's own log messages exclude data values). Large XLSX and PDF builds run two at a time, so a busy server can refuse after two minutes. |
 | `[?]` in the PDF report | The server's font lacks those characters. On Linux, install `fonts-dejavu-core`. |
 | Data disappeared | A reload, a new tab, or a server restart starts a new session. Nothing is stored between sessions; export your results first. |
+| The deployed app shows a page about waking it up | On Streamlit Community Cloud's free tier, the app sleeps after 12 hours without visitors. Click the button to wake it and wait while it starts; this takes longer than opening an awake app. Sessions open before the app went to sleep are not restored. |
 | `Activate.ps1` cannot be loaded (Windows) | Allow scripts for the current PowerShell session: `Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again. |
 | Port 8501 is already in use | Run `streamlit run app.py --server.port 8502`. |

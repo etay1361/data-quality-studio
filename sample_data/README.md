@@ -31,7 +31,7 @@ generator and regenerate the file instead.
 | Column | Description |
 |---|---|
 | `order_id` | Order identifier, `ORD-100001` onwards, in date order |
-| `order_date` | Order date in 2025, ISO format `YYYY-MM-DD` |
+| `order_date` | Order date in 2025, mostly in ISO format `YYYY-MM-DD`; 20 dates are in US format `MM/DD/YYYY` and 12 are missing (see *Intentional data quality issues*) |
 | `customer_id` | Synthetic customer code; repeat customers have several orders |
 | `customer_segment` | Consumer, Corporate, or Home Office (fixed per customer) |
 | `country` | United States, Canada, United Kingdom, Germany, or Australia (fixed per customer) |
