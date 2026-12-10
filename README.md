@@ -4,7 +4,9 @@ A Streamlit application that takes a tabular dataset from a raw CSV or Excel fil
 
 The guiding principle is **transparency**: every result states which dataset and version it was computed from, nothing is recalculated or discarded behind your back, and results whose inputs changed are marked *Outdated* instead of being silently rebuilt.
 
-**Status:** Version 1.0.0. Deployed on Streamlit Community Cloud at <https://data-quality-studio.streamlit.app> (the app is public; the source repository is private). Some production checks are still open; see [Deployment](docs/DEPLOYMENT.md#production-verification-milestone-68) and the [development plan](docs/DEVELOPMENT_PLAN.md).
+**Live app:** <https://data-quality-studio.streamlit.app>. Choose **Sample dataset (synthetic)** on the Import page to try it without a file.
+
+**Status:** Version 1.0.0, deployed on the free tier of Streamlit Community Cloud. After 12 hours without visitors the app sleeps, and the first visit then wakes it, which takes a little while (see [Limits](#limits-privacy-and-known-limitations)). The checks made on the deployed app, and those still open, are listed in [Deployment](docs/DEPLOYMENT.md#production-verification).
 
 ## What it does
 
@@ -13,11 +15,31 @@ The guiding principle is **transparency**: every result states which dataset and
 | **Import** | CSV (UTF-8) and XLSX up to 20 MB, or a synthetic sample. Worksheet and header-row selection, a preview, and CSV column types you can review. Values are preserved exactly: codes such as `007` stay text, `N/A` stays text, and nothing is converted that would change a value. Workbooks are checked for size and integrity before they are read. |
 | **Profiling** | Overview, per-column statistics and charts, stored and *likely* types (for example text that is 90% dates), and the values that do not fit. |
 | **Quality** | Six automatic checks (missing values, duplicate rows, mixed types, inconsistent text, outliers, empty columns), a transparent Quality Score, an issue explorer with review statuses, and custom rules (Required, Unique, Range, Allowed Values, Date, Text). |
-| **Cleaning** | Eleven actions (fill or remove missing values, remove duplicates, trim and change case, replace values, convert types, round, scale, rename and delete columns), each previewed before it is applied. Original is never changed; every change creates a new Cleaned version with restore and reset, and a Quality Impact comparison. |
+| **Cleaning** | Eleven actions (fill or remove missing values, remove duplicates, trim and change case, replace values, convert types, round, scale, rename and delete columns), each previewed before it is applied, with the committed result shown after it is applied. Dates in mixed formats convert together, and a date that could be read day first or month first is never guessed. Original is never changed; every change creates a new Cleaned version with restore and reset, and a Quality Impact comparison. |
 | **Analysis** | Filters and sorting, Group By with exact aggregations, calculated columns in an Enriched workspace, trend analysis by period, and six chart types (Bar, Line, Scatter, Histogram, Box, Donut), with saved tables and charts that track their lineage and freshness. |
 | **Export** | Datasets, saved tables, and chart data as CSV or XLSX; chart images as PNG; and a configurable seven-section PDF quality report. Files are complete, never previews, and refused rather than truncated when a format cannot hold them. |
 
 The [user guide](docs/USER_GUIDE.md) describes every page and walks through a complete example with the sample dataset.
+
+## Screenshots
+
+All screenshots show the application itself, working on the synthetic sample dataset.
+
+**Quality:** the Quality Score and the results of the six automatic checks.
+
+![The Quality page: a Quality Score of 97.5 for the sample dataset, with a table of six checks and their findings, affected rows and cells, and per-check scores](docs/images/quality.png)
+
+**Cleaning:** the committed result of converting `order_date` to Date/time, with the changed rows as they are now beside the same rows before.
+
+![The Cleaning page's Last applied action panel: 988 rows and cells changed in the order_date column, its type changed from text to Date/time, and the converted dates shown beside the original text](docs/images/cleaning.png)
+
+**Analysis:** a monthly trend of order totals, charted from the Trend Analysis result.
+
+![The Analysis page: a line chart of the sum of order_total per month in 2025, drawn from the Trend Analysis result and marked as current](docs/images/analysis.png)
+
+**PDF report:** the first page of the generated data quality report.
+
+![The first page of the PDF data quality report: dataset details, the Quality Scores of the Cleaned and Original data, row and missing-cell counts, and open findings](docs/images/pdf-report.png)
 
 ## Technology
 
@@ -79,7 +101,7 @@ ruff check .              # lint
 ruff format --check .     # formatting
 ```
 
-At Milestone 6.6: **2,452 tests passed** and 2 were skipped (the opt-in browser tests), in about 3.5 minutes locally. GitHub Actions runs the same three checks on every push to `main` and on pull requests.
+For Version 1.0.0 (`90f02e7`), the standard suite reported **2,540 passed and 2 skipped** in about 4 minutes on GitHub Actions. The 2 skipped tests are the opt-in real-browser tests; run separately as shown below, both passed. GitHub Actions runs the same three checks on every push to `main` and on pull requests.
 
 - **End-to-end tests** (`tests/integration/test_end_to_end.py`) run complete workflows through all six pages with the sample, problematic workbooks, edge cases, and a 50,000-row dataset, and check every export against its source.
 - **Real-browser tests** (opt-in) start the app on Streamlit's server and drive an installed Chrome through real uploads, navigation, and downloads:
@@ -107,14 +129,18 @@ The application process peaked at 420 MiB, plus about 0.65 GiB for Chromium whil
 ## Limits, privacy, and known limitations
 
 - Files up to 20 MB; XLSX worksheets up to 3,000,000 cells; XLSX exports up to 2,000,000 cells (CSV has no export limit). Cleaning history and analysis results have per-session memory budgets.
-- The application keeps data in the browser session's state on the server: no accounts, no database, and no persistence between sessions. Its own code makes no network requests with your data and its own log messages exclude data values; Streamlit, the hosting platform, and third-party libraries follow their own behavior (Streamlit Community Cloud, for example, turns usage statistics on and hosts apps in the United States). These are design statements checked by tests, not an independent audit.
-- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for CSV files (dense files close to 20 MB were measured, without establishing a general bound), no memory limit across sessions, and, on Streamlit Community Cloud, unmeasured resource use, unverified concurrent-session isolation, and an unconfirmed image export path (see [Deployment](docs/DEPLOYMENT.md#production-verification-milestone-68)).
+- Uploaded data and all application state are held in server memory, scoped to the user's Streamlit session (your data is not stored in the browser): no accounts, no database, and no persistence between sessions. Its own code makes no network requests with your data and its own log messages exclude data values; Streamlit, the hosting platform, and third-party libraries follow their own behavior (Streamlit Community Cloud, for example, turns usage statistics on and hosts apps in the United States). These are design statements checked by tests, not an independent audit.
+- On Streamlit Community Cloud's free tier, the app sleeps after 12 hours without visitors. The next visitor wakes it with a button and waits while it starts; a sleep, reboot, or redeploy ends all open sessions. No keep-alive is implemented.
+- The interface font (Inter) is loaded by your browser from Google Fonts, which lets Google see your IP address; no data you import is sent.
+- Known open issues include occasional server-side PNG download failures (cause not established), no cell limit for CSV files (dense files close to 20 MB were measured, without establishing a general bound), no memory limit across sessions, and, on Streamlit Community Cloud, unmeasured resource use and cold-start time, unverified concurrent-session isolation, and an unconfirmed image export path (see [Deployment](docs/DEPLOYMENT.md#production-verification)).
 
 Full details: [docs/LIMITS_AND_PRIVACY.md](docs/LIMITS_AND_PRIVACY.md).
 
 ## Deployment
 
-Deployed on Streamlit Community Cloud from `main`, with `requirements.txt` and `packages.txt` (Chromium and a Unicode font). No secrets are needed. Every push to `main` redeploys the app, so changes go through a branch and a pull request whose CI run passed. Prerequisites, what was verified, and what is still open are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Deployed on the free tier of Streamlit Community Cloud from `main`, with `requirements.txt` and `packages.txt` (Chromium and a Unicode font). No secrets are needed. Every push to `main` redeploys the app, so changes go through a branch and a pull request whose CI run passed. Prerequisites, sleep and cold starts, what was verified, and what is still open are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+Dependencies use compatible-release pins (`~=`): each direct dependency's major and minor version is fixed and newer patch releases are allowed; Ruff is pinned exactly.
 
 ## Project structure
 
@@ -125,13 +151,15 @@ Deployed on Streamlit Community Cloud from `main`, with `requirements.txt` and `
 | `sample_data/` | The synthetic sample dataset and its documented issues |
 | `scripts/` | `generate_sample_data.py` (regenerates the sample) and `benchmark.py` (performance and memory) |
 | `tests/` | Unit, integration, end-to-end, and opt-in browser tests |
-| `docs/` | User guide, limits, deployment, and the approved product, architecture, design, and development documents |
+| `docs/` | User guide, limits, deployment, and the approved product, architecture, design, and development documents; `docs/images/` holds the README screenshots |
 | `.streamlit/config.toml` | Theme and the 20 MB upload limit |
 | `requirements*.txt`, `packages.txt` | Python and system dependencies |
 
-## License
+## Copyright and usage
 
-No license has been chosen yet, so no license is granted to use, copy, or distribute this code.
+Copyright © 2026 Itay Nahum. All rights reserved.
+
+This repository is publicly available for portfolio presentation and professional review. No license is granted to use, modify, redistribute, or commercially exploit the project's original code beyond rights provided by applicable law and GitHub's Terms of Service. Third-party dependencies remain subject to their respective licenses.
 
 ## Documentation
 
