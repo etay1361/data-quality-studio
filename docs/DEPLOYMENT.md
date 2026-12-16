@@ -36,7 +36,7 @@ Measured locally, the application process peaked at about 0.4 to 0.5 GiB for the
 
 On the free tier, an app without traffic for 12 hours goes to sleep. The next visitor sees a page with a button to wake it, and the app then starts again: the platform restores the environment (system packages such as Chromium, and the Python packages) and runs `app.py`. Such a cold start takes noticeably longer than opening an awake app; its duration was not measured systematically and depends on the platform. A reboot from *Manage app* also restarts the app.
 
-Because uploaded data and application state are held only in server memory, scoped to each user's Streamlit session, a sleep, reboot, or redeploy ends every open session: work that was not exported is lost, and visitors start again from the Import page.
+Because uploaded data and application state are held only in server memory, scoped to each user's Streamlit session, a sleep, reboot, or redeploy ends every open session: work that was not exported is lost, and visitors start again from the first page (Home from Version 1.1.0, Import in Version 1.0.0).
 
 Keeping the app awake (a keep-alive mechanism) or moving to other hosting is tracked as INFRA-003 and deferred until after the Version 1.0.0 public release; no keep-alive is implemented.
 

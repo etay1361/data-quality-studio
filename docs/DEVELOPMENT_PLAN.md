@@ -694,3 +694,24 @@ The MVP is complete when:
 - The user approves final completion.
 
 **Final principle:** Build the smallest correct, tested, reviewable increment that moves the product toward the approved MVP.
+
+## 14. Releases after the MVP
+
+### Version 1.0.0 — public release
+
+The MVP defined above, released publicly on `main` (tag `v1.0.0`). Its phases, milestones, and verification records above are kept as they were.
+
+### Version 1.1.0 — Home page and product onboarding
+
+**Goal:** a starting page that explains the studio and leads new users into the workflow, without changing any data processing.
+
+**Scope:**
+
+- `views/home_page.py`, the default page, served at the root address. Navigation becomes Home, Import, Profiling, Quality, Cleaning, Analysis, Export: seven pages, of which the last six are the workflow. Home needs no dataset and changes no session state, except that **Try Sample Dataset** chooses the sample as the Import page's source.
+- The product walkthrough embedded from YouTube with `st.video` (not stored in the repository), with a link to YouTube and a note that it shows Version 1.0.0.
+- A workflow overview, figures counted from the implementation, and a footer with the repository and documentation links.
+- The version, `1.1.0`, set in `core/common/version.py` and `pyproject.toml`.
+
+**Not changed:** profiling, quality scoring, cleaning, dataset versioning, analysis, export, hosting configuration, and security settings.
+
+**Verification:** AppTest tests for Home (default page, sections, figures, video settings, fallback link, Get Started, Try Sample Dataset with and without an active dataset, and every kind of work kept after going to Home and back); the existing tests adapted to a session that opens on Home; a real-browser test of Home at three widths; real playback of the embedded video and the requests it makes, checked by hand in headless Chrome (see LIMITS_AND_PRIVACY.md); and the full suite, whose passing count is recorded in `VERIFIED_TESTS_PASSED`.

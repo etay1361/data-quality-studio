@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "sample_data" / "ecommerce_sample.csv"
 CLEANED = SourceRef.cleaned()
 PAGES = {
+    "Home": "views/home_page.py",
     "Import": "views/import_page.py",
     "Profiling": "views/profiling_page.py",
     "Quality": "views/quality_page.py",

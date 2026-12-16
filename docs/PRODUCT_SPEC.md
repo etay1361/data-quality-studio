@@ -42,14 +42,28 @@ The interface must remain understandable to non-programmers while supporting mea
 
 ## 3. Product Scope
 
-The application contains six primary pages:
+The application contains seven pages: Home (added in Version 1.1.0) and the six primary pages of the data workflow, in this navigation order:
 
-1. Import
-2. Profiling
-3. Quality
-4. Cleaning
-5. Analysis
-6. Export
+1. Home
+2. Import
+3. Profiling
+4. Quality
+5. Cleaning
+6. Analysis
+7. Export
+
+Version 1.0.0 had only the six workflow pages, and opened on Import.
+
+### Home (Version 1.1.0)
+
+Home is the default page: a new session opens on it, at the app's root address. It introduces the product and is not a workflow stage: it needs no dataset, changes no data, and going to Home and back keeps all session state (the dataset and its versions, the cleaning history, quality results and review statuses, custom rules and their results, and analysis results). From top to bottom it shows:
+
+- The product identity, the headline "From Raw Data to Trusted Insights.", and a one-line summary.
+- **Get Started**, which opens Import, and **Try Sample Dataset**, which opens Import with the sample dataset chosen as the source. Nothing is imported from Home: the import's preview, confirmation, and replacement of an active dataset work exactly as on Import. When a dataset is active, Home says so and that the sample replaces it only after that confirmation.
+- The product walkthrough (about 6 minutes), embedded from YouTube with Streamlit's video element: 16:9, sized to the page up to 880 px wide, with the player's controls and full screen, and no autoplay. A link opens it on YouTube. A note states that the walkthrough shows Version 1.0.0. The video is not stored in the repository; its privacy implications are described in LIMITS_AND_PRIVACY.md.
+- "One Complete Data Workflow": the six stages with their icons and one-line descriptions. It is informational; navigation stays in the sidebar.
+- Three figures: the number of cleaning actions and of chart types (counted from the implementation), and the number of tests that passed in the full automated suite for this version (a recorded result, updated at each release).
+- A footer naming the developer, with links to the GitHub repository and its documentation.
 
 The MVP supports one active dataset per session.
 

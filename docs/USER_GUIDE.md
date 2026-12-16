@@ -1,10 +1,11 @@
 # User Guide
 
-How to use Data Quality & Analysis Studio: the six pages in workflow order, a complete example with the sample dataset, and answers to common problems. For limits, privacy, and known limitations, see [LIMITS_AND_PRIVACY.md](LIMITS_AND_PRIVACY.md); for how it works inside, see [ARCHITECTURE.md](ARCHITECTURE.md).
+How to use Data Quality & Analysis Studio: the Home page, then the six workflow pages in order, a complete example with the sample dataset, and answers to common problems. For limits, privacy, and known limitations, see [LIMITS_AND_PRIVACY.md](LIMITS_AND_PRIVACY.md); for how it works inside, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Contents
 
 - [Key ideas](#key-ideas)
+- [Home](#home)
 - [1. Import](#1-import)
 - [2. Profiling](#2-profiling)
 - [3. Quality](#3-quality)
@@ -21,6 +22,16 @@ How to use Data Quality & Analysis Studio: the six pages in workflow order, a co
 - **Results name their source.** Profiling, quality results, analysis results, saved tables and charts, and exports state which dataset and version they were computed from.
 - **Current or Outdated.** When the data a result was computed from changes, the result is not recalculated: it is kept as it was and marked **Outdated**, with the reasons, until you run it again. Outdated results can still be viewed and exported; their files say so.
 - **Explicit actions.** Checks, cleaning actions, analyses, and charts run only when you click their button. Destructive actions (replacing the dataset, restoring or resetting Cleaned, deleting a saved result) ask for confirmation.
+
+## Home
+
+The app has seven pages: **Home** and the six stages of the workflow (Import, Profiling, Quality, Cleaning, Analysis, Export), listed in that order in the sidebar. A new session opens on Home. Home is not a stage of the workflow: it needs no dataset, and going to Home and back keeps your dataset, cleaning history, quality results, custom rules, and saved tables and charts.
+
+- **Get Started** opens the Import page.
+- **Try Sample Dataset** opens the Import page with **Sample dataset (synthetic)** already chosen. Nothing is imported until you confirm, as for any import. If a dataset is already loaded, Home says so, and the sample replaces it only if you confirm the replacement on the Import page.
+- **See the Studio in Action** plays a six-minute walkthrough from YouTube, with full screen available in the player; **Watch on YouTube** opens it on YouTube. The walkthrough shows Version 1.0.0, before Home was added. The video is played from YouTube, so opening Home connects your browser to YouTube and Google (see [Third-party requests](LIMITS_AND_PRIVACY.md#third-party-requests-from-your-browser)).
+- **One Complete Data Workflow** summarizes the six stages, and the figures below it give the number of cleaning actions, the number of chart types, and the number of automated tests that passed for this version.
+- The footer links to the GitHub repository and this documentation.
 
 ## 1. Import
 

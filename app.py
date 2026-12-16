@@ -18,13 +18,15 @@ from views import (
     analysis_page,
     cleaning_page,
     export_page,
+    home_page,
     import_page,
     profiling_page,
     quality_page,
 )
 
-# Navigation order follows PRODUCT_SPEC.md, section 3.
+# Navigation order follows PRODUCT_SPEC.md, section 3: Home, then the six workflow stages.
 PAGE_MODULES: Sequence[ModuleType] = (
+    home_page,
     import_page,
     profiling_page,
     quality_page,
@@ -60,14 +62,14 @@ def page_script(module: ModuleType) -> str:
 
 
 def build_pages() -> list[st.Page]:
-    """Create the six navigation pages. Import is the default page."""
+    """Create the seven navigation pages. Home is the default page."""
     return [
         st.Page(
             page_script(module),
             title=module.TITLE,
             icon=module.ICON,
             url_path=module.URL_PATH or None,
-            default=module is import_page,
+            default=module is home_page,
         )
         for module in PAGE_MODULES
     ]

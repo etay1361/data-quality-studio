@@ -48,8 +48,8 @@ from ui.styles import CORE_COLORS, STATUS_BADGE_COLORS
 
 TITLE: Final = "Import"
 ICON: Final = ":material/upload_file:"
-# Import is the default page; Streamlit always serves the default page at the root URL.
-URL_PATH: Final = ""
+# Home is the default page and is served at the root URL (views/home_page.py).
+URL_PATH: Final = "import"
 DESCRIPTION: Final = "Upload a CSV or XLSX file, check how it is read, and confirm the import."
 
 PREVIEW_ROW_COUNT: Final = 10
@@ -94,6 +94,13 @@ class _Selection:
 
 
 # --- Page ----------------------------------------------------------------------------
+
+
+def select_sample_source() -> None:
+    """Choose the sample dataset as the source of the next import (used by Home's "Try
+    Sample Dataset"). Only the source choice changes: nothing is read or imported, and the
+    usual preview, confirmation, and replacement safeguards of this page still apply."""
+    st.session_state[SOURCE_KEY] = SOURCE_SAMPLE
 
 
 def render() -> None:

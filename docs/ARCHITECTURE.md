@@ -75,6 +75,7 @@ data-quality-studio/
 │
 ├── views/
 │   ├── __init__.py
+│   ├── home_page.py              (Version 1.1.0; the default page)
 │   ├── import_page.py
 │   ├── profiling_page.py
 │   ├── quality_page.py
@@ -231,7 +232,7 @@ The application is divided into four major layers.
 - Initial Streamlit configuration.
 - Application navigation.
 - Initial session setup.
-- Registering the six application pages.
+- Registering the seven application pages: Home (the default page, Version 1.1.0) and the six workflow pages.
 
 Use `st.navigation` and `st.Page` for navigation.
 
@@ -249,6 +250,8 @@ The presentation layer handles:
 - Triggering approved operations.
 
 `views/` contains page-specific presentation logic.
+
+`views/home_page.py` (Version 1.1.0) is the default page, served at the root address. It reads no session data except whether a dataset is active (`state.dataset_manager`, for a note beside **Try Sample Dataset**) and changes none except one widget value: **Try Sample Dataset** calls `import_page.select_sample_source`, which sets the Import page's source choice to the sample, then switches to Import, so the import's own preview, confirmation, and replacement safeguards apply unchanged. Its workflow overview takes each stage's title and icon from the page modules, and its figures count `cleaning_builder.CATALOG` and `ChartType`; the number of tests passed is `core.common.version.VERIFIED_TESTS_PASSED`, a recorded result updated at each release. The walkthrough uses `st.video` with the YouTube address; the video is not stored in the repository.
 
 `ui/` contains reusable presentation components and styling. `ui/charts.py` holds the shared Plotly styling; `ui/profiling.py`, `ui/quality.py`, and `ui/cleaning.py` hold the presentation pieces of those pages.
 
@@ -917,8 +920,9 @@ Test workflows involving state and multiple modules, including:
 
 ### End-to-End Tests (Milestone 6.5)
 
-- `tests/integration/test_end_to_end.py`: Import → Profiling → Quality → Cleaning → Analysis → Export through the real managers, with all six pages rendered (AppTest) on the resulting state and the same dataset and versions checked on each. Covers the sample, a problematic workbook (title rows above the header, mixed kinds, text that looks like a formula, Hebrew and Greek, an empty column, duplicates), one-cell and all-missing datasets, a file without data rows (refused with its reason), a 50,000-row dataset (correctness only), Restore and Reset, and session isolation and replacement. CSV, XLSX, PNG, and PDF outputs are checked against their source data or saved snapshots.
-- `tests/browser/test_real_browser.py` (opt-in: `DQS_BROWSER_TESTS=1`; skipped without Chrome or Chromium): the application on Streamlit's own server, driven in a real headless Chrome through the DevTools protocol (`choreographer`, a Kaleido dependency): the sample through all six pages (Import, Profiling, Quality Score, a Cleaning action, a generated chart with Plotly's browser-side PNG download, saving it), real downloads of CSV, XLSX, the server-side PNG, chart data, and the PDF compared with the same exports made in-process, a Cleaning Reset and the Outdated files that follow; and CSV and XLSX uploads through the file input, replacement with confirmation, and their downloads.
+- `tests/integration/test_end_to_end.py`: Import → Profiling → Quality → Cleaning → Analysis → Export through the real managers, with all six workflow pages and Home rendered (AppTest) on the resulting state and the same dataset and versions checked on each. Covers the sample, a problematic workbook (title rows above the header, mixed kinds, text that looks like a formula, Hebrew and Greek, an empty column, duplicates), one-cell and all-missing datasets, a file without data rows (refused with its reason), a 50,000-row dataset (correctness only), Restore and Reset, and session isolation and replacement. CSV, XLSX, PNG, and PDF outputs are checked against their source data or saved snapshots.
+- `tests/browser/test_real_browser.py` (opt-in: `DQS_BROWSER_TESTS=1`; skipped without Chrome or Chromium): the application on Streamlit's own server, driven in a real headless Chrome through the DevTools protocol (`choreographer`, a Kaleido dependency): from Home (Try Sample Dataset), the sample through all six workflow pages (Import, Profiling, Quality Score, a Cleaning action, a generated chart with Plotly's browser-side PNG download, saving it), real downloads of CSV, XLSX, the server-side PNG, chart data, and the PDF compared with the same exports made in-process, a Cleaning Reset and the Outdated files that follow; CSV and XLSX uploads from Home (Get Started) through the file input, replacement with confirmation, and their downloads; and Home itself (the seven navigation links in order, its sections, the video's embed address, full screen, 16:9 shape and fallback link, no horizontal overflow at 1440, 820, and 390 px wide, Get Started by keyboard, and an active dataset kept after going to Home and back).
+- `tests/integration/test_home_page.py` (AppTest, Version 1.1.0): Home as the default page without a dataset, its sections in order, the workflow items and figures from the implementation, the video settings and fallback link, the version note, Get Started and Try Sample Dataset (nothing imported until confirmed; an active dataset replaced only after the replacement is confirmed), and every kind of work (dataset and version, cleaning history, quality run, custom rules, saved tables and charts) kept after going from each page to Home and back.
 
 ### Performance Tests
 
