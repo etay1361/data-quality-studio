@@ -85,7 +85,8 @@ def test_malformed_workbooks_are_refused_with_a_clear_reason() -> None:
 
 @pytest.fixture
 def app(make_app: Callable[[], AppTest]) -> AppTest:
-    return make_app().run()
+    # A new session opens on Home (Version 1.1.0); these tests start on the Import page.
+    return make_app().run().switch_page("views/import_page.py").run()
 
 
 def check(app: AppTest) -> AppTest:

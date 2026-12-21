@@ -335,7 +335,8 @@ async def with_browser(downloads: Path, url: str, journey) -> None:
         for method in ("Browser.downloadWillBegin", "Browser.downloadProgress"):
             browser.subscribe(method, record)
         await tab.send_command("Page.navigate", {"url": url})
-        await page.wait_for("Import", "Upload a CSV or XLSX file")
+        # A new session opens on Home (Version 1.1.0).
+        await page.wait_for("From Raw Data to Trusted Insights.", "One Complete Data Workflow")
         await journey(page)
     finally:
         await browser.close()
@@ -365,7 +366,9 @@ def xlsx_rows(data: bytes) -> list[tuple]:
 # --- Journeys --------------------------------------------------------------------------
 
 
-def test_sample_journey_through_all_six_pages_with_real_downloads(server, tmp_path) -> None:
+def test_sample_journey_from_home_through_the_six_workflow_pages_with_real_downloads(
+    server, tmp_path
+) -> None:
     expected = session_with("ecommerce_sample.csv", SAMPLE.read_bytes())
     score = quality_manager.run_checks(expected, DatasetSource.CLEANED, QualityConfig()).score
     cleaning_manager.apply_preview(
@@ -375,8 +378,9 @@ def test_sample_journey_through_all_six_pages_with_real_downloads(server, tmp_pa
     cleaned = dataset_manager.get_cleaned(expected)
 
     async def journey(page: Page) -> None:
-        # Import: the sample dataset
-        await page.radio("Sample dataset (synthetic)")
+        # Home -> Import with the sample chosen; it is imported only when confirmed there.
+        await page.button("Try Sample Dataset")
+        await page.wait_for("Import", "Upload a CSV or XLSX file", "Synthetic sample data")
         await page.button("Import dataset")
         await page.wait_for("Dataset Explorer", "1,000")
         # Profiling
@@ -497,6 +501,8 @@ def test_csv_and_xlsx_uploads_round_trip_through_the_browser(server, tmp_path) -
     )
 
     async def journey(page: Page) -> None:
+        await page.button("Get Started")
+        await page.wait_for("Import", "Upload a CSV or XLSX file")
         await page.upload(csv_path)
         await page.wait_for("orders 2024.csv")
         await page.button("Import dataset")
@@ -529,5 +535,117 @@ def test_csv_and_xlsx_uploads_round_trip_through_the_browser(server, tmp_path) -
         assert xlsx_rows(data) == xlsx_rows(
             tabular_export.build(expected_xlsx, "book Original v1", "xlsx")
         )
+
+    asyncio.run(with_browser(downloads, server, journey))
+
+
+# --- Home (Version 1.1.0) --------------------------------------------------------------
+
+VIEWPORTS: Final = {"desktop": (1440, 1100), "tablet": (820, 1180), "mobile": (390, 844)}
+
+
+async def set_viewport(page: Page, width: int, height: int) -> None:
+    await page.tab.send_command(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 700},
+    )
+    await asyncio.sleep(1.0)  # the layout settles after a resize
+
+
+def test_home_in_a_real_browser(server, tmp_path) -> None:
+    """Home as served by Streamlit: the seven pages in order, the sections, the YouTube
+    embed and its fallback link, layouts without horizontal overflow, keyboard use of
+    Get Started, and a round trip through Home that keeps the imported dataset."""
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+
+    async def journey(page: Page) -> None:
+        nav = await page.js(
+            "[...document.querySelectorAll('[data-testid=\"stSidebarNavLink\"]')]"
+            ".map(a => [a.innerText.trim(), a.getAttribute('aria-current') === 'page'])"
+        )
+        titles = [title.split("\n")[-1] for title, _ in nav]
+        assert titles == [
+            "Home",
+            "Import",
+            "Profiling",
+            "Quality",
+            "Cleaning",
+            "Analysis",
+            "Export",
+        ]
+        assert [current for _, current in nav] == [True] + [False] * 6
+
+        sections = [
+            "DATA QUALITY & ANALYSIS STUDIO",
+            "From Raw Data to Trusted Insights.",
+            "Get Started",
+            "Try Sample Dataset",
+            "See the Studio in Action",
+            "Product Walkthrough · 6 min",
+            "Watch on YouTube",
+            "One Complete Data Workflow",
+            "Cleaning actions",
+            "Developed by Itay Nahum",
+        ]
+        text = await page.wait_for(*sections)  # the page may still be drawing
+        positions = [text.find(section) for section in sections]
+        assert positions == sorted(positions), list(zip(sections, positions, strict=True))
+
+        video = await page.js(
+            "(() => { const f = document.querySelector('iframe[data-testid=\"stVideo\"]');"
+            " if (!f) return null; const r = f.getBoundingClientRect();"
+            " return {src: f.src, fullscreen: f.allowFullscreen, allow: f.allow,"
+            " width: r.width, height: r.height}; })()"
+        )
+        assert video is not None, "no YouTube iframe"
+        assert video["src"] == "https://www.youtube.com/embed/FFuIBNGJGZ8"  # no autoplay
+        assert video["fullscreen"] is True
+        link = await page.js(
+            "(() => { const a = [...document.querySelectorAll('a')]"
+            ".find(a => a.innerText.includes('Watch on YouTube'));"
+            " return a ? [a.href, a.target] : null; })()"
+        )
+        assert link == ["https://www.youtube.com/watch?v=FFuIBNGJGZ8", "_blank"]
+
+        for name, (width, height) in VIEWPORTS.items():
+            await set_viewport(page, width, height)
+            layout = await page.js(
+                "(() => { const f = document.querySelector('iframe[data-testid=\"stVideo\"]');"
+                " const r = f.getBoundingClientRect(); const main ="
+                " document.querySelector('[data-testid=\"stMain\"]');"
+                " return {page: document.documentElement.scrollWidth -"
+                " document.documentElement.clientWidth, main: main.scrollWidth -"
+                " main.clientWidth, ratio: r.width / r.height, video: r.width,"
+                " view: window.innerWidth}; })()"
+            )
+            assert layout["page"] <= 0 and layout["main"] <= 0, (name, layout)
+            assert abs(layout["ratio"] - 16 / 9) < 0.02, (name, layout)
+            assert layout["video"] <= min(880, layout["view"]), (name, layout)
+        await set_viewport(page, *VIEWPORTS["desktop"])
+
+        # Keyboard: Get Started is a native button, focused and activated with Enter.
+        await page.js(
+            "[...document.querySelectorAll('button')]"
+            ".find(b => b.innerText.trim().endsWith('Get Started')).focus()"
+        )
+        focused = await page.js("document.activeElement.innerText.trim()")
+        assert focused.endswith("Get Started"), focused
+        enter = {"key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}
+        await page.tab.send_command(
+            "Input.dispatchKeyEvent", {"type": "keyDown", "text": chr(13), **enter}
+        )
+        await page.tab.send_command("Input.dispatchKeyEvent", {"type": "keyUp", **enter})
+        await page.idle()
+        await page.wait_for("Upload a CSV or XLSX file", "1. Choose a source")
+
+        # A dataset survives going Home and back.
+        await page.radio("Sample dataset (synthetic)")
+        await page.button("Import dataset")
+        await page.wait_for("Dataset Explorer", "1,000")
+        await page.navigate("Home")
+        await page.wait_for("From Raw Data to Trusted Insights.", "A dataset is loaded")
+        await page.navigate("Import")
+        await page.wait_for("Active dataset", "ecommerce_sample.csv", "1,000")
 
     asyncio.run(with_browser(downloads, server, journey))

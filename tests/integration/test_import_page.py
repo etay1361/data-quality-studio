@@ -69,7 +69,8 @@ def subheaders(app: AppTest) -> list[str]:
 
 @pytest.fixture
 def app(make_app: Callable[[], AppTest]) -> AppTest:
-    return check(make_app().run())
+    # A new session opens on Home (Version 1.1.0); these tests start on the Import page.
+    return check(make_app().run().switch_page("views/import_page.py").run())
 
 
 @pytest.fixture

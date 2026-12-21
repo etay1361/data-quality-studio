@@ -17,9 +17,11 @@ FORBIDDEN_IMPORTS = {
     "state": {"views", "ui"},
 }
 
-# Import is the default page and is served at the root URL (empty url_path).
+# Home is the default page and is served at the root URL (empty url_path); the six
+# workflow stages follow it in order (Version 1.1.0).
 EXPECTED_PAGES = [
-    ("import_page", "Import", ""),
+    ("home_page", "Home", ""),
+    ("import_page", "Import", "import"),
     ("profiling_page", "Profiling", "profiling"),
     ("quality_page", "Quality", "quality"),
     ("cleaning_page", "Cleaning", "cleaning"),
@@ -29,6 +31,7 @@ EXPECTED_PAGES = [
 
 # Pages that are still placeholders for future phases list their planned capabilities.
 PLACEHOLDER_PAGES = {name for name, _, _ in EXPECTED_PAGES} - {
+    "home_page",
     "import_page",
     "profiling_page",
     "quality_page",
@@ -145,6 +148,23 @@ def test_pages_are_registered_in_approved_order() -> None:
     app = importlib.import_module("app")
     registered = [module.__name__ for module in app.PAGE_MODULES]
     assert registered == [f"views.{module}" for module, _, _ in EXPECTED_PAGES]
+
+
+def test_home_is_the_only_default_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    """build_pages registers the seven pages in order, with Home (served at the root URL)
+    as the default page for a new session and every other page at its own path."""
+    import streamlit as st
+
+    app = importlib.import_module("app")
+    calls: list[dict] = []
+    monkeypatch.setattr(st, "Page", lambda script, **kwargs: calls.append(kwargs) or script)
+    scripts = app.build_pages()
+    assert scripts == [f"views/{module}.py" for module, _, _ in EXPECTED_PAGES]
+    assert [call["title"] for call in calls] == [title for _, title, _ in EXPECTED_PAGES]
+    assert [call["default"] for call in calls] == [True] + [False] * (len(EXPECTED_PAGES) - 1)
+    assert [call["url_path"] for call in calls] == [None] + [
+        path for _, _, path in EXPECTED_PAGES[1:]
+    ]
 
 
 def test_page_scripts_resolve_to_existing_files(project_root: Path) -> None:

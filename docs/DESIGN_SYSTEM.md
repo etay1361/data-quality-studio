@@ -114,7 +114,7 @@ The application uses a desktop-first layout.
 
 - Located on the left.
 - Narrow and visually distinct from the main content.
-- Contains the application identity and six primary navigation items.
+- Contains the application identity and seven navigation items: Home (Version 1.1.0), then the six workflow pages.
 - Uses consistent icons and labels.
 - Clearly highlights the active page.
 - Avoids unnecessary nested navigation.
@@ -277,6 +277,14 @@ Empty states should explain:
 3. What the user should do next.
 
 ## 12. Page-Specific Design Patterns
+
+### Home (Version 1.1.0)
+
+- Top to bottom, in the page's main column: the product identity in small capitals in the primary color, the headline as the page title, a one-line summary, then the two starting actions side by side (Get Started as the primary button, Try Sample Dataset as a secondary one), wrapping on narrow screens.
+- The walkthrough section has a heading, a sentence, a caption with the duration, the video at 16:9 (up to 880 px wide, the page width on smaller screens), a "Watch on YouTube" link, and a caption saying which version the video shows.
+- The workflow overview is a grid of bordered cards, three per row (one per row on narrow screens), each with the stage's own sidebar icon, its name, and one sentence. The cards are not links: navigation stays in the sidebar.
+- The figures are bordered metric cards in one row that wraps. The footer is a divider, a caption, and links with icons.
+- Home uses only native Streamlit elements and the theme's colors; it adds no CSS.
 
 ### Import
 

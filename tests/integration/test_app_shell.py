@@ -29,16 +29,18 @@ def open_page(app: AppTest, script: str) -> AppTest:
 
 def import_sample(app: AppTest) -> AppTest:
     app.run()
+    app.switch_page("views/import_page.py").run()
     app.radio(key="import.source").set_value("sample").run()
     app.button(key="import.confirm").click().run()
     assert not app.exception, [exception.value for exception in app.exception]
     return app
 
 
-def test_app_starts_on_import_page(make_app: Callable[[], AppTest]) -> None:
+def test_app_starts_on_home_page(make_app: Callable[[], AppTest]) -> None:
     app = make_app().run()
     assert not app.exception
-    assert [title.value for title in app.title] == ["Import"]
+    assert [title.value for title in app.title] == ["From Raw Data to Trusted Insights."]
+    assert ":blue[**DATA QUALITY & ANALYSIS STUDIO**]" in main_markdown(app)
 
 
 def test_sidebar_shows_identity_and_empty_dataset_status(
@@ -49,7 +51,7 @@ def test_sidebar_shows_identity_and_empty_dataset_status(
     assert "Data Quality & Analysis Studio" in sidebar
     assert "No dataset loaded" in sidebar
     captions = "\n".join(caption.value for caption in app.sidebar.caption)
-    assert "Version 1.0.0" in captions  # the released version
+    assert "Version 1.1.0" in captions  # the released version
     assert "Development build" not in captions
 
 
@@ -76,7 +78,8 @@ def test_the_export_page_needs_a_dataset_and_fabricates_nothing(
 
 
 def test_import_page_does_not_require_a_dataset(make_app: Callable[[], AppTest]) -> None:
-    app = make_app().run()
+    app = open_page(make_app(), "views/import_page.py")
+    assert [title.value for title in app.title] == ["Import"]
     assert "works on an imported dataset" not in main_markdown(app)
 
 
